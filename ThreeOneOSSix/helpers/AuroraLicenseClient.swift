@@ -33,7 +33,7 @@ struct AuroraLicenseClient {
     /// without the bridging header and therefore has no `zg_sealed`.
     static var defaultBaseURL: URL {
         #if AURORA_GUARD
-        let raw = String(cString: zg_sealed(UInt32(ZGSealedLicenseURL)))
+        let raw = String(cString: zg_sealed(UInt32(ZGSealedLicenseURL.rawValue)))
         #else
         let raw = "https://43-156-44-219.sslip.io/api/v1/ipa/v2/license"
         #endif

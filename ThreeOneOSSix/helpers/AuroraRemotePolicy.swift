@@ -57,7 +57,7 @@ struct AuroraRemotePolicyClient {
     /// test build, which has no bridging header.
     static var defaultEndpoint: URL {
         #if AURORA_GUARD
-        let raw = String(cString: zg_sealed(UInt32(ZGSealedStatusURL)))
+        let raw = String(cString: zg_sealed(UInt32(ZGSealedStatusURL.rawValue)))
         #else
         let raw = "https://43-156-44-219.sslip.io/api/v1/ipa/status"
         #endif
