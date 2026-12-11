@@ -147,6 +147,8 @@ def build_harness(workdir, public):
                "-Wno-unused-function",
                f"-DZG_LICENSE_TEST_KEY={key_macro}",
                f"-I{GUARD}"] + sources + ["-o", binary]
+    if sys.platform == "darwin":
+        command.extend(["-framework", "CoreFoundation"])
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         print(result.stdout)
