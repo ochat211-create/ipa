@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -58,7 +58,7 @@ jobs:
 
       - name: Build
         run: |
-          /usr/libexec/PlistBuddy -c "Add :AuroraSourceRevision string $GITHUB_SHA" ThreeOneOSSix/Info.plist
+          python3 scripts/plist_tool.py set ThreeOneOSSix/Info.plist AuroraSourceRevision "$GITHUB_SHA" string
           xcodebuild -project ThreeOneOSSix.xcodeproj -scheme Aurora \
             -configuration Release -sdk iphoneos \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
@@ -79,8 +79,8 @@ jobs:
           for lang in en id pt vi tr ar hi th km ms; do
             test -f "$APP/$lang.lproj/Aurora.strings"
           done
-          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
-          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          VERSION=$(python3 scripts/plist_tool.py get "$APP/Info.plist" CFBundleShortVersionString)
+          BUILD=$(python3 scripts/plist_tool.py get "$APP/Info.plist" CFBundleVersion)
           mkdir Payload
           cp -R "$APP" Payload/
           zip -qry "Aurora-${VERSION}-unsigned.ipa" Payload
@@ -92,9 +92,9 @@ jobs:
       - name: Verify artifact identity and source resources
         run: |
           APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Aurora.app"
-          REVISION=$(/usr/libexec/PlistBuddy -c "Print :AuroraSourceRevision" "$APP/Info.plist")
-          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
-          EXECUTABLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
+          REVISION=$(python3 scripts/plist_tool.py get "$APP/Info.plist" AuroraSourceRevision)
+          BUNDLE_ID=$(python3 scripts/plist_tool.py get "$APP/Info.plist" CFBundleIdentifier)
+          EXECUTABLE=$(python3 scripts/plist_tool.py get "$APP/Info.plist" CFBundleExecutable)
           test "$REVISION" = "$GITHUB_SHA"
           test "$BUNDLE_ID" = "com.aurora.ios"
           test "$EXECUTABLE" = "Aurora"
@@ -110,3 +110,22 @@ jobs:
         with:
           name: Aurora-unsigned-ipa
           path: "Aurora-*-unsigned.ipa"
+
+  portable-gates:
+    # Everything that does not need Xcode, on purpose on Linux: PlistBuddy only
+    # exists on macOS, so a direct call used to kill the suite on its first line
+    # and silently skip every gate after it. If someone reintroduces a
+    # macOS-only tool in the shared path, this job goes red immediately.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Policy and protection gates (no PlistBuddy, no Xcode)
+        run: |
+          bash Tests/run_policy_tests.sh
+          python3 Tests/check_protection.py
+          python3 Tests/check_aurora_project.py
