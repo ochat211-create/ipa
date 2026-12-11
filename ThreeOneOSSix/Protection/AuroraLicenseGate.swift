@@ -60,3 +60,70 @@ enum AuroraLicenseGate {
         lock.unlock()
     }
 }
+
+/// Session seal over the server-issued licence.
+///
+/// The licence answer comes from the server: activate and heartbeat hand back an
+/// opaque token that only the server can extend. Before this, nothing in C ever
+/// saw that answer — every paid call site asked `isAuthenticated`, so patching
+/// one property opened every protection-relevant feature without a key.
+///
+/// `stamp` is called by the session store right after the server says yes.
+/// `require` then asks the guard for an operation token; the guard mints one only
+/// while the seal is live, unexpired, and freshly refreshed. A caller that
+/// returns `true` on its own never produces a stamp, so it never gets a token.
+enum AuroraAccess {
+    /// Records a server-confirmed session inside the guard. Returns false when
+    /// the guard refuses to seal (expired session, empty token, guard tripped).
+    @discardableResult
+    static func stamp(_ session: AuroraLicenseSession, hwid: String) -> Bool {
+        let expiry = Int64(session.expiresAt.timeIntervalSince1970)
+        let sealed = session.token.withCString { token in
+            hwid.withCString { device in
+                AuroraProtectionCenter.buildDigest.withCString { build in
+                    zg_access_stamp(token, device, build, expiry)
+                }
+            }
+        }
+        if sealed {
+            // The guard's seal is what unlocks the paid capabilities, including
+            // the kernel chain. It is created after login, so listeners that
+            // deferred their first attempt (AppState's auto-run) get a chance
+            // now instead of waiting for the user to find the Unlock screen.
+            NotificationCenter.default.post(name: .auroraSealLive, object: nil)
+        }
+        return sealed
+    }
+
+    /// Drops the seal. Sign-out, key rejection, session expiry.
+    static func clear() { zg_access_clear() }
+
+    /// 0 no session, 1 live, 2 seal present but the session has expired.
+    static var state: Int32 { zg_access_state() }
+
+    /// Cheap read for the root view: a live, unexpired session seal.
+    static var isUnlocked: Bool { zg_access_state() == ZGAccessLive }
+
+    /// Seconds left on the sealed session, 0 when there is none.
+    static var remaining: Int64 { zg_access_remaining() }
+
+    /// Authoritative check for one paid operation.
+    ///
+    /// A live seal that the guard still refuses means the process is the reason,
+    /// not the key, so the two cases get different codes.
+    static func require(_ op: UInt32) throws {
+        if zg_access_allow(op) { return }
+        throw AuroraClientError(isUnlocked ? "BINARY_MODIFIED" : "LICENSE_REQUIRED")
+    }
+
+    /// Boolean form for call sites that report failure instead of throwing.
+    static func allows(_ op: UInt32) -> Bool { zg_access_allow(op) }
+}
+
+extension Notification.Name {
+    /// Posted once a server-confirmed session is sealed inside the guard. Callers
+    /// that deferred their first paid attempt until a session existed listen for
+    /// it; today that is `AppState`'s kernel auto-run, which has to happen after
+    /// login rather than at launch.
+    static let auroraSealLive = Notification.Name("AuroraGuardSealLive")
+}

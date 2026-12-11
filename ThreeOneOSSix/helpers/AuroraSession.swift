@@ -92,6 +92,12 @@ final class AuroraSessionStore: ObservableObject {
             guard generation == current else { return }
             key = normalized
             identity = hwid
+            // The server has just confirmed this key for this device. Seal that
+            // answer inside the guard before the session is published, so no
+            // view renders the app on a session the guard has not seen yet.
+            #if AURORA_GUARD
+            AuroraAccess.stamp(accepted, hwid: hwid)
+            #endif
             session = accepted
             startMonitoring()
         } catch {
@@ -131,6 +137,12 @@ final class AuroraSessionStore: ObservableObject {
             guard current == generation else { throw CancellationError() }
             validation = nil
             guard renewed.expiresAt > clock() else { throw AuroraClientError("KEY_EXPIRED") }
+            // Heartbeat is the only thing that keeps the seal fresh; without it
+            // the paid window closes on its own. Sealed before publishing so the
+            // paid calls that follow a refresh never race the old epoch.
+            #if AURORA_GUARD
+            AuroraAccess.stamp(renewed, hwid: identity)
+            #endif
             session = renewed
         } catch is CancellationError {
             throw CancellationError()
@@ -175,6 +187,11 @@ final class AuroraSessionStore: ObservableObject {
     private func clear() {
         // Remove Settings-start credentials before publishing sign-out.
         try? vpnAccess.removeAll()
+        // The seal dies with the session: a signed-out process cannot run paid
+        // operations even if it kept a token in a static.
+        #if AURORA_GUARD
+        AuroraAccess.clear()
+        #endif
         generation += 1
         monitor?.cancel()
         monitor = nil

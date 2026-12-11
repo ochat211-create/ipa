@@ -11,6 +11,9 @@ struct ContentView: View {
     @StateObject private var policy = AuroraRemotePolicyStore()
     @State private var selectedTab = 0
     @State private var showLanguages = false
+    /// Mirrors the guard's session seal. A live session plus a live seal is what
+    /// opens the app; one of them alone is not enough.
+    @State private var accessUnlocked = true
     @State private var showAnnouncements = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -24,6 +27,8 @@ struct ContentView: View {
                 AuroraPolicyGate(policy: policy, language: language)
             } else if !session.isAuthenticated {
                 AuroraLoginView(session: session, patch: patch, language: language) { showLanguages = true }
+            } else if !accessUnlocked {
+                AuroraLockedView(session: session, language: language) { accessUnlocked = false }
             } else {
                 TabView(selection: $selectedTab) {
                     NavigationStack {
@@ -90,10 +95,12 @@ struct ContentView: View {
             policy.onBlocked = { [weak session] code in session?.suspendAccess(code) }
             await policy.refresh()
             if policy.isAllowed { await session.restoreSavedKey() }
+            accessUnlocked = AuroraAccess.isUnlocked
             if !session.isAuthenticated { await vpn.revokeConfiguration() }
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
                 await policy.refresh()
+                accessUnlocked = AuroraAccess.isUnlocked
             }
         }
         .onChange(of: policy.isAllowed) { allowed in
@@ -103,6 +110,7 @@ struct ContentView: View {
         .onChange(of: session.isAuthenticated) { _ in
             selectedTab = 0
             patch.messageCode = nil
+            accessUnlocked = AuroraAccess.isUnlocked
         }
         .onChange(of: patch.selectedGame) { _ in patch.messageCode = nil }
         .onChange(of: vpn.canInject) { ready in
@@ -119,6 +127,7 @@ struct ContentView: View {
                 Task {
                     await policy.refresh()
                     if policy.isAllowed { await session.refreshOnForeground() }
+                    accessUnlocked = AuroraAccess.isUnlocked
                     if session.isAuthenticated { await vpn.reload() }
                     else { await vpn.revokeConfiguration() }
                 }
@@ -461,7 +470,7 @@ private struct AuroraVPNCard: View {
                 .buttonStyle(AuroraPrimaryButtonStyle())
                 .disabled(vpn.isBusy || vpn.status == .disconnecting)
                 if let message = vpn.errorMessage {
-                    Text(language.text("vpn.error") + " " + message)
+                    Text(language.text("vpn.error") + " " + language.accessMessage(message))
                         .font(.footnote).foregroundStyle(.red)
                 }
             }
@@ -543,5 +552,39 @@ private struct AuroraSettingsView: View {
         .background(AuroraPalette.canvas)
         .navigationTitle(language.text("settings"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Shown when the session exists but the guard's seal is gone: the key expired,
+/// the server rejected it, or the process is one the guard no longer trusts.
+///
+/// It is a sign-in prompt, not a crash and not an error dump. The app stays
+/// responsive, the tunnel is already torn down by `AuroraSessionStore.clear()`,
+/// and entering a key again re-seals the session.
+private struct AuroraLockedView: View {
+    @ObservedObject var session: AuroraSessionStore
+    let language: AuroraLanguage
+    let onLocked: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "lock.shield")
+                .font(.system(size: 44, weight: .semibold))
+                .foregroundStyle(AuroraPalette.ink)
+            Text(language.text("error.session"))
+                .font(.body)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(AuroraPalette.ink)
+            Button {
+                onLocked()
+                Task { await session.logout() }
+            } label: {
+                Text(language.text("logout"))
+            }
+            .buttonStyle(AuroraPrimaryButtonStyle())
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AuroraPalette.canvas)
     }
 }

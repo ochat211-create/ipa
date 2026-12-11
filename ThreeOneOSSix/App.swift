@@ -21,6 +21,27 @@ class AppState: ObservableObject {
     @Published var exploitStatus: ExploitStatus = .notStarted
     @Published var unsupportedMessage: String?
 
+    init() {
+        // The chain (like every other paid path) needs a sealed session, and the
+        // seal only exists after login/restore. `detectSupport()` runs first and
+        // its auto-run defers; this is the second chance it was waiting for.
+        sealObserver = NotificationCenter.default.addObserver(
+            forName: .auroraSealLive,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.autoRunKernelExploitIfNeeded()
+        }
+    }
+
+    deinit {
+        if let sealObserver {
+            NotificationCenter.default.removeObserver(sealObserver)
+        }
+    }
+
+    private var sealObserver: NSObjectProtocol?
+
     /// Same storage key as the `@AppStorage` in `ThreeOneOSSixApp`. AppState
     /// is a plain class, so it cannot read the struct's property directly —
     /// it resolves the language from the shared defaults instead.
@@ -103,6 +124,18 @@ class AppState: ObservableObject {
               !kernelExploitRunning,
               !exploitStatus.isSuccess,
               !exploitStatus.isFailed else { return }
+#if AURORA_GUARD
+        // The chain asks the guard for a tools token, and that token only exists
+        // once a server-confirmed session is sealed. Launch happens before login,
+        // so an automatic attempt here spends the single auto-run on a refusal
+        // and settles the UI on "failed" - which is exactly the state a 17/18
+        // user then sees after a successful login. Defer instead: the resolver
+        // and the Unlock screen both run the chain once the seal is live.
+        guard AuroraAccess.allows(UInt32(ZGAccessOpTools)) else {
+            log("app: kernel chain deferred - waiting for a live licence seal")
+            return
+        }
+#endif
         autoRunAttempted = true
         log("app: starting kernel exploit automatically")
         runKernelExploitIfNeeded()

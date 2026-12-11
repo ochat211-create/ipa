@@ -337,3 +337,228 @@ int32_t zg_gate_license_verdict(void) {
     pthread_mutex_unlock(&gLicenseLock);
     return verdict;
 }
+
+
+// MARK: - Session access seal
+//
+// The licence answer has always come from the server: activate and heartbeat
+// hand back an opaque session token that only the server can extend. What was
+// missing is that nothing in C ever saw that answer. Every call site asked Swift
+// `isAuthenticated`, so one patched property returned `true` and the whole paid
+// surface opened without a key — the guard kept probing, for nothing.
+//
+// `zg_access_stamp` is called by the session store immediately after the server
+// says yes. It folds the token, the hardware id, the build digest and the expiry
+// into a seal keyed with the per-process random key, so the seal cannot be
+// precomputed outside this process. `zg_access_open` mints an operation token
+// only while that seal is live, unexpired, and — for paid operations — refreshed
+// recently; `zg_access_check` re-derives it and compares in constant time.
+//
+// A caller that patches its own boolean never produces a stamp, so the operation
+// token is 0 and the paid path stays shut. A caller that fakes a stamp has to
+// reproduce HMAC-SHA256 under a key it cannot compute offline.
+//
+// Freshness differs by operation on purpose:
+//   paid operations (VPN, injection) run right after `authorize()`, which
+//   refreshes the seal, so a short window is safe and a stale seal is refused;
+//   tools are opened from the UI at arbitrary times, so they accept a live seal
+//   for up to an hour, otherwise the app would refuse work for no visible
+//   reason between heartbeats.
+
+#define ZG_ACCESS_PAID_FRESH_SECONDS 300
+#define ZG_ACCESS_TOOL_FRESH_SECONDS 3600
+#define ZG_ACCESS_TOKEN_LIMIT 256
+#define ZG_ACCESS_ID_LIMIT 128
+#define ZG_ACCESS_WINDOW_SECONDS ZG_GATE_WINDOW_SECONDS
+
+static const uint8_t kAccessTag[8] = { 'a', 'u', 'r', 'a', 'c', 'c', '0', '1' };
+
+static uint8_t gAccessSeal[32];
+static bool gAccessValid = false;
+static int64_t gAccessExpiry = 0;
+static uint64_t gAccessAtMs = 0;
+static uint32_t gAccessEpoch = 1;
+static pthread_mutex_t gAccessLock = PTHREAD_MUTEX_INITIALIZER;
+
+static void zg_access_write64(uint8_t *out, uint64_t value) {
+    for (size_t index = 0; index < 8; index++) {
+        out[index] = (uint8_t)(value >> (56 - index * 8));
+    }
+}
+
+static void zg_access_write32(uint8_t *out, uint32_t value) {
+    for (size_t index = 0; index < 4; index++) {
+        out[index] = (uint8_t)(value >> (24 - index * 8));
+    }
+}
+
+static size_t zg_access_append(uint8_t *buffer, size_t offset, size_t capacity,
+                               const char *value, size_t limit) {
+    if (value == NULL || offset >= capacity) return offset;
+    size_t length = strnlen(value, limit);
+    if (length > capacity - offset) length = capacity - offset;
+    memcpy(buffer + offset, value, length);
+    return offset + length;
+}
+
+static void zg_access_seal(const char *token, const char *hwid, const char *build,
+                           int64_t expiry, uint32_t epoch, uint8_t out[32]) {
+    uint8_t material[8 + 8 + 4 + 4 + 1 + ZG_ACCESS_TOKEN_LIMIT + 1 + ZG_ACCESS_ID_LIMIT * 2];
+    memcpy(material, kAccessTag, 8);
+    size_t offset = 8;
+    zg_access_write64(material + offset, (uint64_t)expiry); offset += 8;
+    zg_access_write32(material + offset, epoch); offset += 4;
+    zg_access_write32(material + offset, zg_guard_seed()); offset += 4;
+    offset = zg_access_append(material, offset, sizeof(material), token, ZG_ACCESS_TOKEN_LIMIT);
+    // Separators: without them "ab" + "c" and "a" + "bc" seal to the same value.
+    if (offset < sizeof(material)) material[offset++] = 0x1f;
+    offset = zg_access_append(material, offset, sizeof(material), hwid, ZG_ACCESS_ID_LIMIT);
+    if (offset < sizeof(material)) material[offset++] = 0x1f;
+    offset = zg_access_append(material, offset, sizeof(material), build, ZG_ACCESS_ID_LIMIT);
+
+    zg_hmac_sha256(gGateKey, sizeof(gGateKey), material, offset, out);
+}
+
+static uint64_t zg_access_token(uint32_t op, uint64_t window, uint32_t epoch) {
+    uint8_t message[8 + 4 + 8 + 4 + 32];
+    memcpy(message, kAccessTag, 8);
+    zg_access_write32(message + 8, op);
+    zg_access_write64(message + 12, window);
+    zg_access_write32(message + 20, epoch);
+    memcpy(message + 24, gAccessSeal, 32);
+
+    uint8_t digest[32];
+    zg_hmac_sha256(gGateKey, sizeof(gGateKey), message, sizeof(message), digest);
+
+    uint64_t value = 0;
+    for (size_t index = 0; index < 8; index++) {
+        value = (value << 8) | digest[index];
+    }
+    return value == 0 ? 1 : value;
+}
+
+static uint64_t zg_access_window(void) {
+    return zg_gate_now_ms() / (uint64_t)(ZG_ACCESS_WINDOW_SECONDS * 1000);
+}
+
+static uint64_t zg_access_fresh_ms(uint32_t op) {
+    uint64_t seconds = (op == ZGAccessOpTools) ? ZG_ACCESS_TOOL_FRESH_SECONDS
+                                               : ZG_ACCESS_PAID_FRESH_SECONDS;
+    return seconds * 1000u;
+}
+
+/// Caller must hold gAccessLock.
+static bool zg_access_live(uint32_t op, uint64_t now) {
+    if (!gAccessValid) return false;
+    if (gAccessExpiry <= (int64_t)time(NULL)) return false;
+    if (now < gAccessAtMs) return false;
+    return now - gAccessAtMs <= zg_access_fresh_ms(op);
+}
+
+bool zg_access_stamp(const char *session_token, const char *hwid, const char *build,
+                     int64_t expires_unix) {
+    if (session_token == NULL || hwid == NULL || build == NULL) return false;
+    size_t token_length = strnlen(session_token, ZG_ACCESS_TOKEN_LIMIT);
+    if (token_length == 0 || token_length >= ZG_ACCESS_TOKEN_LIMIT) return false;
+    if (strnlen(hwid, ZG_ACCESS_ID_LIMIT) == 0) return false;
+    if (strnlen(build, ZG_ACCESS_ID_LIMIT) == 0) return false;
+    // An expired session never stamps: the seal must never outlive the grant.
+    if (expires_unix <= (int64_t)time(NULL)) return false;
+
+    zg_gate_prepare();
+    pthread_mutex_lock(&gAccessLock);
+    uint32_t epoch = gAccessEpoch++;
+    if (gAccessEpoch == 0) gAccessEpoch = 1;
+    zg_access_seal(session_token, hwid, build, expires_unix, epoch, gAccessSeal);
+    gAccessExpiry = expires_unix;
+    gAccessAtMs = zg_gate_now_ms();
+    gAccessValid = true;
+    pthread_mutex_unlock(&gAccessLock);
+    return true;
+}
+
+ZGToken zg_access_open(uint32_t op) {
+    if (op == 0) return 0;
+    // Instrumented process: no paid token is minted while the guard has fired.
+#ifndef ZG_ACCESS_HARNESS
+    if (!zg_gate_current()) return 0;
+#endif
+    zg_gate_prepare();
+
+    uint64_t now = zg_gate_now_ms();
+    ZGToken token = 0;
+    pthread_mutex_lock(&gAccessLock);
+    if (zg_access_live(op, now)) {
+        token = zg_access_token(op, zg_access_window(), gAccessEpoch - 1);
+    }
+    pthread_mutex_unlock(&gAccessLock);
+    return token;
+}
+
+bool zg_access_check(uint32_t op, ZGToken token) {
+    if (op == 0 || token == 0) return false;
+#ifndef ZG_ACCESS_HARNESS
+    if (!zg_gate_current()) return false;
+#endif
+    zg_gate_prepare();
+
+    uint64_t now = zg_gate_now_ms();
+    uint64_t window = zg_access_window();
+    uint64_t first = 0;
+    uint64_t second = 0;
+    bool live = false;
+
+    pthread_mutex_lock(&gAccessLock);
+    live = zg_access_live(op, now);
+    if (live) {
+        uint32_t epoch = gAccessEpoch - 1;
+        first = zg_access_token(op, window, epoch);
+        second = zg_access_token(op, window > 0 ? window - 1 : 0, epoch);
+    }
+    pthread_mutex_unlock(&gAccessLock);
+
+    if (!live) return false;
+
+    uint64_t differenceFirst = first ^ token;
+    uint64_t differenceSecond = second ^ token;
+    uint8_t seenFirst = 0;
+    uint8_t seenSecond = 0;
+    for (size_t index = 0; index < 8; index++) {
+        seenFirst |= (uint8_t)((differenceFirst >> (index * 8)) & 0xff);
+        seenSecond |= (uint8_t)((differenceSecond >> (index * 8)) & 0xff);
+    }
+    return seenFirst == 0 || seenSecond == 0;
+}
+
+bool zg_access_allow(uint32_t op) {
+    ZGToken token = zg_access_open(op);
+    return token != 0 && zg_access_check(op, token);
+}
+
+void zg_access_clear(void) {
+    pthread_mutex_lock(&gAccessLock);
+    memset(gAccessSeal, 0, sizeof(gAccessSeal));
+    gAccessValid = false;
+    gAccessExpiry = 0;
+    gAccessAtMs = 0;
+    gAccessEpoch++;
+    if (gAccessEpoch == 0) gAccessEpoch = 1;
+    pthread_mutex_unlock(&gAccessLock);
+}
+
+int32_t zg_access_state(void) {
+    pthread_mutex_lock(&gAccessLock);
+    bool valid = gAccessValid;
+    int64_t expiry = gAccessExpiry;
+    pthread_mutex_unlock(&gAccessLock);
+    if (!valid) return ZGAccessNone;
+    return expiry > (int64_t)time(NULL) ? ZGAccessLive : ZGAccessStale;
+}
+
+int64_t zg_access_remaining(void) {
+    pthread_mutex_lock(&gAccessLock);
+    int64_t expiry = gAccessValid ? gAccessExpiry : 0;
+    pthread_mutex_unlock(&gAccessLock);
+    int64_t now = (int64_t)time(NULL);
+    return expiry > now ? expiry - now : 0;
+}

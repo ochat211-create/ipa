@@ -78,6 +78,10 @@ enum FileReplacementService {
         with sourceURL: URL,
         fileManager: FileManager = .default
     ) throws -> FileReplacementResult {
+        // Replacing a container file is a paid capability.
+        #if AURORA_GUARD
+        try AuroraAccess.require(UInt32(ZGAccessOpTools))
+        #endif
         let targetValues = try values(
             for: targetURL,
             missingError: .targetMissing,

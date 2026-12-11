@@ -81,6 +81,11 @@ enum MobileGestaltService {
     }
 
     static func apply(_ state: MobileGestaltState) throws {
+        // Writing the system gestalt cache is a paid capability: the guard
+        // refuses it without a live, server-confirmed seal.
+        #if AURORA_GUARD
+        try AuroraAccess.require(UInt32(ZGAccessOpTools))
+        #endif
         let path = gestaltPath
         let directory = (path as NSString).deletingLastPathComponent
 
@@ -153,6 +158,11 @@ enum MobileGestaltService {
     }
 
     static func restoreOriginal() throws {
+        // Writing the system gestalt cache is a paid capability: the guard
+        // refuses it without a live, server-confirmed seal.
+        #if AURORA_GUARD
+        try AuroraAccess.require(UInt32(ZGAccessOpTools))
+        #endif
         let path = gestaltPath
         let directory = (path as NSString).deletingLastPathComponent
         let grant = ContainerStore.grantContainerAccess(directory)
@@ -273,6 +283,11 @@ extension MobileGestaltService {
     /// value (or its absence) is baselined on first write so restore can
     /// revert surgically.
     static func applyArtworkSubtype(_ value: Int) throws {
+        // Writing the system gestalt cache is a paid capability: the guard
+        // refuses it without a live, server-confirmed seal.
+        #if AURORA_GUARD
+        try AuroraAccess.require(UInt32(ZGAccessOpTools))
+        #endif
         let baselineKey = islandBaselineKey
         try GestaltPlistIO.withExclusiveAccess {
             var root = try GestaltPlistIO.readRoot()
@@ -303,6 +318,11 @@ extension MobileGestaltService {
     /// baseline exists (nothing to restore).
     @discardableResult
     static func restoreArtworkSubtype() throws -> Bool {
+        // Writing the system gestalt cache is a paid capability: the guard
+        // refuses it without a live, server-confirmed seal.
+        #if AURORA_GUARD
+        try AuroraAccess.require(UInt32(ZGAccessOpTools))
+        #endif
         let baselineKey = islandBaselineKey
         guard let baseline = GestaltBaselineStore.shared.baseline(for: baselineKey) else {
             return false

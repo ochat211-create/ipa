@@ -135,9 +135,12 @@ enum ContainerStore {
     }
 
     static func resolveAppContainerPathByMetadataScan(bundleID: String) -> String? {
-        // iOS < 26: kernel R/W is enough, no need to require full sandbox escape
-        if KernelExploit.requiresSandboxEscape, !KernelExploit.hasSandboxAccess() {
-            log("patch: metadata scan skipped — sandbox access not active")
+        // A scan with no container access enumerates nothing and used to be
+        // recorded as "game not installed". `requiresSandboxEscape` is false on
+        // the kernel backend (iOS 17/18), so this guard let the scan run before
+        // the chain had escaped; ask the active backend instead.
+        guard KernelExploit.hasSandboxAccess() else {
+            log("patch: metadata scan skipped — container access not active")
             return nil
         }
         let dirs = enumerateDirectories(path: appDataRoot)
@@ -478,20 +481,58 @@ enum ContainerStore {
         filesystemContainerCacheLock.unlock()
     }
 
+    /// True when a failed store lookup actually says something about the
+    /// device. On the kernel backend (iOS 17/18) the first Inject can run
+    /// before the chain has escaped the sandbox; a miss recorded in that state
+    /// is not evidence the store is absent. It used to stick for 24h in
+    /// UserDefaults, which is why a 17/18 device could keep answering "game not
+    /// installed" long after Unlock had succeeded.
+    private static var launchServicesMissIsMeaningful: Bool {
+        if SandboxAccess.backend != .kernel { return true }
+        return KernelExploit.hasSandboxAccess()
+    }
+
+    /// Drops only the negative cache (the "store not found" backoff). Kept
+    /// apart from `refreshLaunchServicesSnapshot()` so a fresh container grant
+    /// does not throw away a usable snapshot or the catalog cache.
+    static func resetLaunchServicesMissState() {
+        launchServicesSnapshotLock.lock()
+        let hadMiss = launchServicesSnapshotMissAt != nil
+        launchServicesSnapshotMissAt = nil
+        launchServicesSnapshotLock.unlock()
+
+        let hadStoredMiss = UserDefaults.standard.object(forKey: launchServicesStoreMissKey) != nil
+        if hadStoredMiss {
+            UserDefaults.standard.removeObject(forKey: launchServicesStoreMissKey)
+        }
+        if hadMiss || hadStoredMiss {
+            log("browser: dropped stale LaunchServices store miss")
+        }
+    }
+
     static func launchServicesSnapshot() -> LaunchServicesSnapshot? {
         launchServicesSnapshotLock.lock()
         defer { launchServicesSnapshotLock.unlock() }
 
         let now = Date()
-        if launchServicesSnapshotCache == nil,
-           let missAt = launchServicesSnapshotMissAt,
-           now.timeIntervalSince(missAt) < launchServicesSnapshotMissRetry {
-            return nil
-        }
-        if launchServicesSnapshotCache == nil,
-           let missedAt = UserDefaults.standard.object(forKey: launchServicesStoreMissKey) as? Date,
-           now.timeIntervalSince(missedAt) < launchServicesStoreMissRetry {
-            return nil
+        if launchServicesMissIsMeaningful {
+            if launchServicesSnapshotCache == nil,
+               let missAt = launchServicesSnapshotMissAt,
+               now.timeIntervalSince(missAt) < launchServicesSnapshotMissRetry {
+                return nil
+            }
+            if launchServicesSnapshotCache == nil,
+               let missedAt = UserDefaults.standard.object(forKey: launchServicesStoreMissKey) as? Date,
+               now.timeIntervalSince(missedAt) < launchServicesStoreMissRetry {
+                return nil
+            }
+        } else if launchServicesSnapshotCache == nil,
+                  (launchServicesSnapshotMissAt != nil
+                    || UserDefaults.standard.object(forKey: launchServicesStoreMissKey) != nil) {
+            // Recorded before the escape landed: stale, not evidence.
+            launchServicesSnapshotMissAt = nil
+            UserDefaults.standard.removeObject(forKey: launchServicesStoreMissKey)
+            log("browser: dropped stale LaunchServices store miss")
         }
 
         let candidates = launchServicesStoreCandidates()
@@ -573,7 +614,8 @@ enum ContainerStore {
         if let remembered = rememberedLaunchServicesStoreCandidate() {
             return [remembered]
         }
-        if let missedAt = UserDefaults.standard.object(forKey: launchServicesStoreMissKey) as? Date,
+        if launchServicesMissIsMeaningful,
+           let missedAt = UserDefaults.standard.object(forKey: launchServicesStoreMissKey) as? Date,
            Date().timeIntervalSince(missedAt) < launchServicesStoreMissRetry {
             return []
         }
@@ -659,7 +701,7 @@ enum ContainerStore {
         }) {
             UserDefaults.standard.set(best.url.path, forKey: launchServicesStorePathKey)
             UserDefaults.standard.removeObject(forKey: launchServicesStoreMissKey)
-        } else {
+        } else if launchServicesMissIsMeaningful {
             UserDefaults.standard.set(Date(), forKey: launchServicesStoreMissKey)
         }
         return candidates

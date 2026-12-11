@@ -74,11 +74,54 @@ enum GameContainerResolver {
         return documents
     }
 
+    /// iOS 17/18: every container map (lsd's store, `containermanagerd`, the MCM
+    /// metadata plists) sits outside the app sandbox, so nothing resolves until
+    /// the kernel chain has escaped it. The chain is normally run at launch, but
+    /// that attempt is refused when no session is sealed yet, and older builds
+    /// relied on the resolver never running it - so a 17/18 device answered
+    /// "game not installed" for a game that was installed.
+    private static func ensureKernelAccess() -> Bool {
+        if KernelExploit.hasSandboxAccess() { return true }
+        log("patch: container access not active - running the kernel chain before resolving")
+        _ = KernelExploit.run()
+        return KernelExploit.hasSandboxAccess()
+    }
+
+    /// Resolve and keep "no access" apart from "not installed". Collapsing the
+    /// two is what made the 17/18 failure look like a missing game.
+    private static func resolveContainer(for game: AuroraGame) throws -> String {
+        if let container = try? container(for: game) { return container }
+        if SandboxAccess.backend == .kernel, !KernelExploit.hasSandboxAccess() {
+            throw ResolveError.accessDenied
+        }
+        throw ResolveError.appNotInstalled
+    }
+
     /// Resolve, prove access, grant, install. Every payload write stays inside
     /// `Documents`; `AuroraFileTransaction` owns backup and rollback.
     static func install(game: AuroraGame, payloads: [String: Data], backupRoot: URL) throws {
         guard SandboxAccess.backend != .unsupported else { throw ResolveError.unsupportedOS }
-        let container = try container(for: game)
+
+        if SandboxAccess.backend == .kernel {
+            guard ensureKernelAccess() else { throw ResolveError.accessDenied }
+            // Attempts that ran before the escape wrote negative caches (a
+            // LaunchServices store miss is remembered for 24h, the metadata scan
+            // for an hour). With access live they are stale, not evidence, and
+            // leaving them in place is what kept 17/18 failing after Unlock.
+            ContainerStore.resetLaunchServicesMissState()
+        }
+
+        let container: String
+        do {
+            container = try resolveContainer(for: game)
+        } catch ResolveError.accessDenied {
+            throw ResolveError.accessDenied
+        } catch {
+            // A grant that landed while the first pass was running: drop the
+            // negative caches and look once more before answering.
+            ContainerStore.resetLaunchServicesMissState()
+            container = try resolveContainer(for: game)
+        }
         guard ensureAccess(game: game, container: container) else { throw ResolveError.accessDenied }
         let documents = try documentsDirectory(container: container)
         try SandboxAccess.withGrant(directory: documents, writable: true) {

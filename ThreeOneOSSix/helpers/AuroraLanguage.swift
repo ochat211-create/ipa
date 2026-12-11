@@ -33,6 +33,15 @@ enum AuroraLanguage: String, CaseIterable, Identifiable {
         return key
     }
 
+    /// VPN failures arrive either as one of our own codes or as a readable
+    /// NetworkExtension message; only the codes get translated.
+    func accessMessage(_ value: String) -> String {
+        switch value {
+        case "LICENSE_REQUIRED", "BINARY_MODIFIED": return message(value)
+        default: return value
+        }
+    }
+
     func message(_ code: String) -> String {
         let key: String
         switch code {
@@ -44,7 +53,8 @@ enum AuroraLanguage: String, CaseIterable, Identifiable {
         case "MAINTENANCE": key = "error.maintenance"
         case "VERSION_UNSUPPORTED", "UPDATE_REQUIRED": key = "error.update"
         case "RATE_LIMITED": key = "error.rate_limit"
-        case "INVALID_SESSION", "SESSION_EXPIRED": key = "error.session"
+        case "INVALID_SESSION", "SESSION_EXPIRED", "LICENSE_REQUIRED", "BINARY_MODIFIED":
+            key = "error.session"
         case "NETWORK_ERROR": key = "error.network"
         case "VPN_REQUIRED": key = "vpn.required"
         case "INVALID_LICENSE_PROOF", "NONCE_REQUIRED", "NONCE_REPLAY", "SIGNING_UNAVAILABLE", "INVALID_RESPONSE", "INVALID_REQUEST", "SERVER_ERROR", "HTTPS_REQUIRED": key = "error.server"

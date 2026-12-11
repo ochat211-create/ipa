@@ -167,6 +167,60 @@ bool zg_gate_check_license(ZGToken token);
 /// checks: 0 denied, 1 granted, 2 grace. Read-only, for UI and logging.
 int32_t zg_gate_license_verdict(void);
 
+// MARK: - Session access seal
+//
+// The licence verdict has always come from the server, but nothing in C ever
+// saw it: every call site asked Swift `isAuthenticated`, so one patched property
+// opened the paid surface without a key. The session store now hands the
+// server-confirmed session to `zg_access_stamp`; paid call sites then ask this
+// file for an operation token, which is minted only while that seal is live.
+//
+// Patching a Swift boolean no longer helps: no stamp means no token, and the
+// token cannot be produced outside this process.
+
+enum {
+    /// No stamp at all: nothing has confirmed a session in this process.
+    ZGAccessNone = 0,
+    /// Seal present and the session has not expired.
+    ZGAccessLive = 1,
+    /// Seal present but the session expiry has passed.
+    ZGAccessStale = 2,
+};
+
+enum {
+    ZGAccessOpPremium = 1,
+    ZGAccessOpVPN     = 2,
+    /// Tools opened from the UI at arbitrary times: live seal, hour-wide window.
+    ZGAccessOpTools   = 3,
+};
+
+/// Records a server-confirmed session. Called by the session store immediately
+/// after activate/heartbeat succeeds. Returns false for a NULL, empty, oversized
+/// or already-expired session — a broken stamp must refuse, never fall through.
+bool zg_access_stamp(const char *session_token,
+                     const char *hwid,
+                     const char *build,
+                     int64_t expires_unix);
+
+/// Non-zero when the operation is allowed: the guard has not fired, the seal is
+/// live, and for paid operations it was refreshed inside the short window.
+ZGToken zg_access_open(uint32_t op);
+
+/// Re-derives the token and compares it in constant time.
+bool zg_access_check(uint32_t op, ZGToken token);
+
+/// Convenience: open and immediately verify.
+bool zg_access_allow(uint32_t op);
+
+/// Drops the seal. Called on sign-out, key rejection and session expiry.
+void zg_access_clear(void);
+
+/// 0 none, 1 live, 2 stale. Read-only, for the root view.
+int32_t zg_access_state(void);
+
+/// Seconds until the sealed session expires, 0 when there is none.
+int64_t zg_access_remaining(void);
+
 // MARK: - Sealed runtime strings
 //
 // Endpoints and other identifiers that used to sit in the Swift binary as plain

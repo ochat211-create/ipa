@@ -10,6 +10,7 @@
 //   2. Only a combination of signals escalates. One bit is a developer's Mac,
 //      two bits at once is someone working on the binary.
 #include "ZGInternal.h"
+#include "ZGLicense.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -308,6 +309,16 @@ ZGSignal zg_guard_install(const char *watermark, const char *buildSalt) {
 
     ZGSignal signals = zg_guard_probe();
     zg_watchdog_start();
+
+    // Load the entitlement program now, on the install path, and not lazily on
+    // the first licence call. Two reasons: the interpreter, the Ed25519 code and
+    // the asset become reachable code in the shipped binary instead of being
+    // dead-stripped the moment nothing references them, and a missing or
+    // mis-sealed Aurora.zvm is discovered at launch rather than at the first
+    // premium action. A failed load leaves the VM unloaded; the licence layer
+    // turns that into a refusal, it never crashes.
+    zg_license_install();
+
     return signals;
 }
 

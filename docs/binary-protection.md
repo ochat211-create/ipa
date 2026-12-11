@@ -66,7 +66,7 @@ stays as the readable copy and for the evidence report it already produced.
 |---|---|
 | `ZGGuard.c` | install, probe, prologue snapshot, watchdog thread |
 | `ZGProbe.c` | the probes themselves, one function each |
-| `ZGEvidence.c` | the `.vlizer` writer, four locations, HMAC seal |
+| `ZGEvidence.c` | the `.vlizer` writer, five locations, HMAC seal |
 | `ZGUtil.c` | SHA-256, HMAC, the encrypted marker table, time and JSON helpers |
 
 Rules the core follows:
@@ -118,9 +118,9 @@ Body (counts, not names — the attacker can read this file, and a document that
 names the probe that fired is a map to the patch):
 
 ```json
-{"schema":"vlizer/3","at":"2026-12-11T07:12:01Z","reason":"probe",
- "signals":"0x0000002a","bits":3,"hostile":true,"images":0,"threads":1,
- "ports":0,"hooked":2,"proxy":true,"debugger":false,"watermark":"...",
+{"schema":"vlizer/4","at":"2026-12-11T07:12:01Z","reason":"probe",
+ "signals":"0x0000002a","bits":3,"hostile":true,
+ "c0":0,"c1":1,"c2":0,"c3":2,"c4":0,"watermark":"...",
  "seed":"...","app":"...","os":"ios 17.2","model":"iPhone15,2","pid":1234,
  "seal":"<hmac>"}
 ```
@@ -249,10 +249,75 @@ keeps running for nothing. The decision now lives in `ZGGate.c`.
   leaf rotation inside the same CA keeps working. Without pins, the previous
   trust-on-first-use behaviour stays.
 
-# Evidence visibility (1.2)
+# Evidence visibility (1.7)
 
-`.vlizer` files are written to `Library/Caches`, `Library/Application Support`
-and `tmp` only. `UIFileSharingEnabled` is on for the file browser, so the old
-`Documents` copies were visible in Files.app — deleting one and watching which
-probe stopped firing is a free feedback channel. Body fields are `c0`–`c4`
-counters rather than the names of the probes that fired.
+`.vlizer` files are written to all five locations, `Documents` and
+`Documents/VLIZER` included. `UIFileSharingEnabled` is on for the file browser,
+so the trail is browsable in Files.app — that is the requirement here: the
+evidence has to be collectable from the device itself, without a host tool, and
+clearing one folder does not clear the other four. What stays hidden is *what
+fired*: the body carries `c0`–`c4` counters instead of probe names, so a copy
+lifted from the device says a burst happened, not which probe to patch.
+
+# Session seal — every paid path asks C (1.8)
+
+Until 1.8 the guard was authoritative about the *binary* and advisory about the
+*licence*: `AuroraPremiumGate`, `AuroraLicenseGate`, Ed25519 and the VM program
+were all present, but the app itself decided "licensed?" with
+`session.isAuthenticated`. One `@Published` property, one line to patch, and the
+paid surface opened for an attacker who had changed nothing else.
+
+The seal closes that by making the server's answer something C has to hold:
+
+```
+AuroraSessionStore.login / authorize ──► zg_access_stamp(token, hwid, build, expiry)
+                                              │
+                                              ▼
+                                    HMAC-SHA256(process key,
+                                      token ⧺ hwid ⧺ build ⧺ expiry ⧺ epoch ⧺ seed)
+                                              │
+VPN connect ─┐                                ▼
+Injection ───┼──► zg_access_allow(op) ◄── seal live? unexpired? fresh for op?
+Tools ───────┘                                │
+                                              ▼
+                              token = HMAC(process key, op ⧺ window ⧺ epoch ⧺ seal)
+```
+
+Properties that matter:
+
+- **No stamp, no token.** A patched Swift caller that returns `true` does not
+  produce a stamp, and the token cannot be computed outside the process because
+  the key is `arc4random_buf` per launch.
+- **Bound.** The token covers the operation, the 45-second window and the seal
+  epoch. Re-stamping (every heartbeat, ≤30s) rotates the epoch, so a token
+  captured earlier stops verifying. Cross-operation reuse fails.
+- **Expiry is decided in C.** `zg_access_stamp` refuses an already-expired
+  session, so a seal can never outlive the grant, and `zg_access_state` reports
+  `stale` once the expiry passes.
+- **Two freshness classes.** Paid operations require a seal refreshed inside
+  300s, because both call sites run straight after `authorize()`. Tools accept a
+  live seal for an hour, because they are opened from the UI at arbitrary times
+  and a user must not be refused between 30s heartbeats.
+- **The guard verdict still comes first.** `zg_access_open` runs
+  `zg_gate_current()` before looking at the seal: an instrumented or modified
+  process mints nothing, whatever the session says.
+
+Where it is enforced:
+
+| Call site | Operation | On refusal |
+| --- | --- | --- |
+| `AuroraVPNManager.performConnect` | `VPN` | tunnel never starts, card shows the session message |
+| `AuroraInjectionGate` | `premium` | patch never runs, existing error row |
+| `KernelExploit.runReportingVerdict` | `tools` | returns nil, log line, no crash |
+| `MobileGestaltService` apply/restore | `tools` | throws `LICENSE_REQUIRED`, existing error row |
+| `FileReplacementService.replace` | `tools` | throws, existing error row |
+| `ContentView` root | state | sign-in screen, not a dump |
+
+Refusal is a state, not an error dialog and not a crash: the app opens, the
+sign-out button works, and re-entering a key re-seals the session.
+
+Honest limit: this is still client-side. Someone who patches `ZGAccess.c`
+itself, or dumps the per-process key out of memory and mints their own token,
+gets through — the same walls that stop that (Frida detection, prologue
+snapshot, text digest) run in front of the seal rather than after it. What this
+removes is the one-property bypass, which is the one that actually gets used.

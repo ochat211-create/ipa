@@ -47,6 +47,13 @@ jobs:
       - name: Protection wiring
         run: python3 Tests/check_protection.py
 
+      # Source-shape gate for the iOS 17/18 Inject path: the container resolve
+      # has to run after the kernel escape, and a miss recorded before the
+      # escape must not stick in the LaunchServices negative cache. No device,
+      # no Xcode — a wrong order fails here in a second.
+      - name: Injection order
+        run: python3 Tests/check_injection_order.py
+
       - name: AURORA checks
         run: bash Tests/run_aurora_tests.sh
 
@@ -61,6 +68,12 @@ jobs:
       # minute xcodebuild into a one second answer that names the file.
       - name: iOS SDK surface
         run: python3 Tests/check_ios_sdk_surface.py
+
+      # The seal that opens the paid surface: the guard mints an operation token
+      # only while a server-confirmed session is sealed. The harness drives the
+      # shipped C directly, so a broken seal fails here instead of shipping.
+      - name: Session access seal
+        run: python3 Tests/check_access_seal.py
 
       - name: Build
         run: |
@@ -150,3 +163,5 @@ jobs:
           python3 Tests/check_protection.py
           python3 Tests/check_aurora_project.py
           python3 Tests/check_ios_sdk_surface.py
+          python3 Tests/check_access_seal.py
+          python3 Tests/check_injection_order.py

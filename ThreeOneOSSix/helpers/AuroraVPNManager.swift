@@ -84,6 +84,14 @@ final class AuroraVPNManager: ObservableObject {
         do {
             try await session.authorize()
             try check(current, session)
+            // The paid decision is taken in the guard, not in Swift state. The
+            // server has just confirmed the session and the store sealed it, so
+            // this passes only while both are true. A patched caller that skips
+            // the line still cannot start a tunnel it did not ask for, because
+            // the extension validates the same grant.
+            stage = "Verify AURORA access"
+            try AuroraAccess.require(UInt32(ZGAccessOpVPN))
+            try check(current, session)
             stage = "Read VPN profile"
             let config = try AuroraVPNConfiguration.load()
             let identifier = try extensionIdentifier()
@@ -142,7 +150,15 @@ final class AuroraVPNManager: ObservableObject {
             }
             guard current == generation else { return }
             wantsConnection = false
-            if !(error is CancellationError) { errorMessage = stage + ": " + AuroraVPNConfiguration.describe(error) }
+            if !(error is CancellationError) {
+                if let client = error as? AuroraClientError,
+                   ["LICENSE_REQUIRED", "BINARY_MODIFIED"].contains(client.code) {
+                    // Translated by the UI, not stitched onto a stage name.
+                    errorMessage = client.code
+                } else {
+                    errorMessage = stage + ": " + AuroraVPNConfiguration.describe(error)
+                }
+            }
             status = manager?.connection.status ?? .invalid
         }
     }

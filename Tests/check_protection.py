@@ -80,11 +80,28 @@ for name in ["ZGGuard.c", "ZGProbe.c", "ZGEvidence.c", "ZGUtil.c", "ZGTamper.c",
     for forbidden in ["exit(", "abort(", "assert(", "__builtin_trap", "kill("]:
         assert forbidden not in text, (name, forbidden)
 
-# Evidence must never be written where the user (and therefore the attacker) can
-# browse it: UIFileSharingEnabled is on, so Documents is a visible folder.
+# Evidence must be collectable from the device itself: UIFileSharingEnabled is
+# on, so Documents is browsable in Files.app and the trail has to be there.
+# All five locations are contractual — dropping one is a silent regression.
 evidence = (guard_dir / "ZGEvidence.c").read_text()
-assert '"/Documents"' not in evidence and '"/Documents/VLIZER"' not in evidence
-assert "/Library/Caches/VLIZER" in evidence and "VLIZER" in evidence
+for location in ['"/Documents"', '"/Documents/VLIZER"', '"/Library/Caches/VLIZER"',
+                 '"/Library/Application Support/VLIZER"']:
+    assert location in evidence, location
+assert 'TMPDIR' in evidence or 'VLIZER"' in evidence
+
+# The body must stay counters-only: a document that names the probe that fired
+# is a map to the patch.
+assert '\\"c0\\":%u' in evidence and '\\"c1\\":%u' in evidence and '\\"c4\\":%u' in evidence
+for probe_name in ["frida", "gum-js-loop", "inline-hook", "proxy"]:
+    assert probe_name not in evidence, probe_name
+
+# The licence chain must be reachable from the install path. Nothing in the app
+# calls AuroraPremiumGate, so if the guard stops referencing the licence layer
+# the linker quietly drops ZGLicense -> ZGVM -> ZGCrypto and the .zvm ships as
+# an unread resource: a binary with a VM that is not in it.
+guard_core = (guard_dir / "ZGGuard.c").read_text()
+assert "zg_license_install" in guard_core, "licence layer is not linked from the guard"
+assert "zg_vm_load_bundle" in (guard_dir / "ZGLicense.c").read_text()
 
 # The premium decision must be taken in C, not in a Swift property.
 gate = (guard_dir / "ZGGate.c").read_text()
@@ -134,3 +151,24 @@ bridge_gate = (root / "ThreeOneOSSix/Protection/AuroraLicenseGate.swift").read_t
 assert "zg_gate_open_license(" in bridge_gate and "zg_gate_check_license(" in bridge_gate
 assert "AuroraLicenseGate.evaluate(" in premium
 assert "AuroraLicenseGate.hasGrant" in premium
+
+# The session seal must be stamped by the store and demanded by every paid call
+# site. Before this existed the licence chain compiled and did nothing: the app
+# asked a Swift boolean, so one patched property opened the paid surface.
+assert "zg_access_stamp(" in bridge_gate and "zg_access_allow(" in bridge_gate
+session_store = (root / "ThreeOneOSSix/helpers/AuroraSession.swift").read_text()
+assert session_store.count("AuroraAccess.stamp(") == 2, \
+    "login and every heartbeat must stamp the session"
+assert "AuroraAccess.clear()" in session_store, "sign-out must drop the seal"
+vpn_manager = (root / "ThreeOneOSSix/helpers/AuroraVPNManager.swift").read_text()
+assert "AuroraAccess.require(UInt32(ZGAccessOpVPN))" in vpn_manager
+models = (root / "ThreeOneOSSix/helpers/AuroraModels.swift").read_text()
+assert "AuroraAccess.require(UInt32(ZGAccessOpPremium))" in models
+assert "AuroraAccess.isUnlocked" in content, "the root view must consult the seal"
+gate_source = (guard_dir / "ZGGate.c").read_text()
+assert "zg_access_open(" in gate_source and "zg_access_check(" in gate_source
+assert "if (expires_unix <= (int64_t)time(NULL)) return false;" in gate_source, \
+    "an expired session must never seal"
+assert (root / "Tests/access_seal_harness.c").is_file()
+assert (root / "Tests/check_access_seal.py").is_file()
+assert "check_access_seal.py" in workflow

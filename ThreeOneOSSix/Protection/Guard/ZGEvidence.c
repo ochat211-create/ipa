@@ -1,10 +1,14 @@
 // language: C, file: ZGEvidence.c, target: iOS 16+, arm64
 //
 // Writes the `.vlizer` evidence file. One probe run writes the same document to
-// every container location that is not exposed to the user: Library/Caches,
-// Library/Application Support and tmp. Documents is deliberately excluded —
-// `UIFileSharingEnabled` is on, so a file there is visible in Files.app and a
-// visible evidence folder tells an attacker which probe to silence next.
+// all five container locations: Documents, Documents/VLIZER, Library/Caches,
+// Library/Application Support and tmp.
+//
+// Documents is included on purpose. `UIFileSharingEnabled` is on, so the trail
+// is browsable in Files.app — that is the required behaviour: the evidence has
+// to be collectable from the device without a host tool. The body carries
+// counters (`c0`–`c4`) and not probe names, so reading one tells an attacker a
+// burst happened, not which probe to silence.
 //
 // Each file is named after the UTC time plus the per-build watermark, and
 // carries an HMAC over its own body keyed with the watermark and build salt, so
@@ -90,12 +94,11 @@ static size_t zg_evidence_dirs(char paths[ZG_MAX_EVIDENCE_DIRS][512]) {
     size_t count = 0;
 
     if (home && home[0] != '\0') {
-        // Nothing under Documents any more. `UIFileSharingEnabled` is on for the
-        // file browser, so a file in Documents is a file the user sees, and a
-        // visible evidence folder is a free feedback channel: delete it, watch
-        // which probe stops firing, patch that one. Caches and Application
-        // Support are both outside the shared file list.
+        // Order matters only for readability: the first two land in the shared
+        // file list (Files.app), the last two stay in the container.
         static const char *suffixes[] = {
+            "/Documents",
+            "/Documents/VLIZER",
             "/Library/Caches/VLIZER",
             "/Library/Application Support/VLIZER",
         };

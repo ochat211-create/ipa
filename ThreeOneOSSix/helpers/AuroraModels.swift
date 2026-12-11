@@ -7,6 +7,12 @@ enum AuroraInjectionGate {
     static func authorize(isConnected: () -> Bool, authorizeSession: () async throws -> Void) async throws {
         guard isConnected() else { throw AuroraClientError("VPN_REQUIRED") }
         try await authorizeSession()
+        // Injection is the paid operation. The guard mints this token only while
+        // a server-confirmed session is sealed, so removing the session check in
+        // Swift does not by itself authorise a patch.
+        #if AURORA_GUARD
+        try AuroraAccess.require(UInt32(ZGAccessOpPremium))
+        #endif
         guard isConnected() else { throw AuroraClientError("VPN_REQUIRED") }
     }
 }
