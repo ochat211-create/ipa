@@ -86,16 +86,26 @@ ZGSignal zg_probe_frida_images(uint8_t *count) {
 #if defined(__APPLE__)
     const char *markers[] = {
         zg_str(ZGStrFrida), zg_str(ZGStrGadget), zg_str(ZGStrLinjector),
+        zg_str(ZGStrSubstrate), zg_str(ZGStrMobileSubstrate),
+        zg_str(ZGStrTweakInject), zg_str(ZGStrVarPath),
+        zg_str(ZGStrSubstitute), zg_str(ZGStrLibhooker), zg_str(ZGStrEllekit),
     };
     uint32_t total = _dyld_image_count();
     uint8_t hits = 0;
     for (uint32_t index = 0; index < total; index++) {
         const char *name = _dyld_get_image_name(index);
         if (!name || name[0] == '\0') continue;
-        if (zg_system_image(name)) continue;
+        bool matched = false;
         for (size_t marker = 0; marker < sizeof(markers) / sizeof(markers[0]); marker++) {
-            if (zg_contains_ci(name, markers[marker])) { hits++; break; }
+            if (zg_contains_ci(name, markers[marker])) { matched = true; break; }
         }
+        if (!matched) continue;
+        // A rootless jailbreak puts its injection libraries under /usr/lib and
+        // /var/jb, so the system-prefix filter cannot run before the marker
+        // test: doing that in the other order is exactly how this probe used to
+        // miss libhooker on a rootless device.
+        if (zg_system_image(name) && !zg_contains_ci(name, zg_str(ZGStrVarPath))) continue;
+        hits++;
     }
     if (count) *count = hits;
     return hits > 0 ? ZGSignalFridaImage : ZGSignalNone;

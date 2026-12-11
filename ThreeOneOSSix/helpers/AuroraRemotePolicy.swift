@@ -52,7 +52,19 @@ struct AuroraRemoteStatus: Decodable {
 struct AuroraRemotePolicyClient {
     let endpoint: URL
     let transport: URLSession
-    init(endpoint: URL = URL(string: "https://43-156-44-219.sslip.io/api/v1/ipa/status")!, transport: URLSession? = nil) {
+
+    /// Sealed in the app target; the literal branch is for the standalone Swift
+    /// test build, which has no bridging header.
+    static var defaultEndpoint: URL {
+        #if AURORA_GUARD
+        let raw = String(cString: zg_sealed(UInt32(ZGSealedStatusURL)))
+        #else
+        let raw = "https://43-156-44-219.sslip.io/api/v1/ipa/status"
+        #endif
+        return URL(string: raw) ?? URL(string: "https://invalid.local/api/v1/ipa/status")!
+    }
+
+    init(endpoint: URL = AuroraRemotePolicyClient.defaultEndpoint, transport: URLSession? = nil) {
         self.endpoint = endpoint
         self.transport = transport ?? URLSession(configuration: .ephemeral, delegate: AuroraRedirectPolicy(), delegateQueue: nil)
     }

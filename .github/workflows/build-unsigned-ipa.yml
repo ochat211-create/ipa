@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -63,6 +63,10 @@ jobs:
         run: |
           APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Aurora.app"
           test -f "$APP/Aurora"
+          # Bake the __TEXT,__text baseline into the guard before packaging.
+          # Signing happens later on the user's machine and does not touch
+          # section contents, so the digest stays valid after re-signing.
+          python3 scripts/zg_embed_text_hash.py "$APP/Aurora"
           python3 Tests/check_vpn_package.py "$APP"
           python3 Tests/check_release_symbols.py "$APP"
           python3 Tests/check_release_security.py "$APP"
@@ -88,9 +92,7 @@ jobs:
           test "$REVISION" = "$GITHUB_SHA"
           test "$BUNDLE_ID" = "com.aurora.ios"
           test "$EXECUTABLE" = "Aurora"
-          API_SENTINEL=$(python3 -c 'import re,pathlib; s=pathlib.Path("ThreeOneOSSix/helpers/AuroraLicenseClient.swift").read_text(); print(re.search(r"baseURL: URL = URL\(string: \"([^\"]+)\"",s).group(1))')
-          strings "$APP/Aurora" > "$RUNNER_TEMP/Aurora-strings.txt"
-          grep -F -q -- "$API_SENTINEL" "$RUNNER_TEMP/Aurora-strings.txt"
+          python3 scripts/check_sealed_endpoints.py "$APP/Aurora"
           python3 Tests/check_vpn_package.py "$APP"
           python3 Tests/check_release_symbols.py "$APP"
           python3 Tests/check_release_security.py "$APP"

@@ -56,6 +56,8 @@
 		3107G202 /* ZGProbe.c in Sources */ = {isa = PBXBuildFile; fileRef = 3107G102; };
 		3107G203 /* ZGEvidence.c in Sources */ = {isa = PBXBuildFile; fileRef = 3107G103; };
 		3107G204 /* ZGGuard.c in Sources */ = {isa = PBXBuildFile; fileRef = 3107G104; };
+		3107G205 /* ZGTamper.c in Sources */ = {isa = PBXBuildFile; fileRef = 3107G107; };
+		3107G206 /* ZGGate.c in Sources */ = {isa = PBXBuildFile; fileRef = 3107G108; };
 		3106Z1B1 /* sealed in Resources */ = {isa = PBXBuildFile; fileRef = 3106Z10D; };
 		3105J204 /* DisplayIdentity.m in Sources */ = {isa = PBXBuildFile; fileRef = 3105J203; };
 		3105J206 /* DisplayIdentityAttribution.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105J205; };
@@ -301,6 +303,8 @@
 		3107G104 /* ZGGuard.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ZGGuard.c; sourceTree = "<group>"; };
 		3107G105 /* ZGGuard.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZGGuard.h; sourceTree = "<group>"; };
 		3107G106 /* ZGInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZGInternal.h; sourceTree = "<group>"; };
+		3107G107 /* ZGTamper.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ZGTamper.c; sourceTree = "<group>"; };
+		3107G108 /* ZGGate.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ZGGate.c; sourceTree = "<group>"; };
 		3106Z10B /* ProtectionConfig.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ProtectionConfig.h; sourceTree = "<group>"; };
 		3106Z10C /* AuroraProtection.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AuroraProtection.h; sourceTree = "<group>"; };
 		3106Z102 /* AuroraProtectionCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuroraProtectionCenter.swift; sourceTree = "<group>"; };
@@ -779,6 +783,8 @@
 				3107G102 /* ZGProbe.c */,
 				3107G103 /* ZGEvidence.c */,
 				3107G101 /* ZGUtil.c */,
+				3107G107 /* ZGTamper.c */,
+				3107G108 /* ZGGate.c */,
 			);
 			path = Guard;
 			sourceTree = "<group>";
@@ -1007,6 +1013,8 @@
 				3107G202,
 				3107G203,
 				3107G204,
+				3107G205,
+				3107G206,
 				3106Q101,
 				3105B214,
 				3105B215,
@@ -1208,6 +1216,10 @@
 				OTHER_LDFLAGS = ("$(inherited)", "-lz", "-framework", "CFNetwork", "-sectcreate", "__TEXT", "__aurora_assets", "$(PROJECT_DIR)/Vendor/AuroraHostAssets.bin", "-sectcreate", "__RESTRICT", "__restrict", "$(PROJECT_DIR)/Vendor/__restrict", );
 				PRODUCT_BUNDLE_IDENTIFIER = com.aurora.ios;
 				PRODUCT_NAME = Aurora;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = (
+					"$(inherited)",
+					AURORA_GUARD,
+				);
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "ThreeOneOSSix/ThreeOneOSSix-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
@@ -1251,6 +1263,10 @@
 				OTHER_LDFLAGS = ("$(inherited)", "-lz", "-framework", "CFNetwork", "-sectcreate", "__TEXT", "__aurora_assets", "$(PROJECT_DIR)/Vendor/AuroraHostAssets.bin", "-sectcreate", "__RESTRICT", "__restrict", "$(PROJECT_DIR)/Vendor/__restrict", );
 				PRODUCT_BUNDLE_IDENTIFIER = com.aurora.ios;
 				PRODUCT_NAME = Aurora;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = (
+					"$(inherited)",
+					AURORA_GUARD,
+				);
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "ThreeOneOSSix/ThreeOneOSSix-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;

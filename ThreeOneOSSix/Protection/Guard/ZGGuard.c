@@ -1,7 +1,7 @@
 // language: C, file: ZGGuard.c, target: iOS 16+, arm64
 //
 // Orchestration: install, probe, snapshot, watchdog. Nothing here interprets the
-// signals â that is the Swift verdict's job, which keeps the policy in one place
+// signals — that is the Swift verdict's job, which keeps the policy in one place
 // and this file honest about being observation only.
 //
 // Two design rules, both of which exist because the alternative breaks a
@@ -53,21 +53,24 @@ static char gSalt[64] = "0";
 #define ZG_SNAPSHOT_BYTES 16
 
 typedef struct {
-    const char *name;
     const uint8_t *code;
     bool captured;
     uint8_t snapshot[ZG_SNAPSHOT_BYTES];
 } zg_guarded_function;
 
+// No names in this table: the previous version spelled out which probe each
+// snapshot belonged to, which is a labelled index for whoever opens the binary.
 static zg_guarded_function gGuarded[] = {
-    { "images", NULL, false, { 0 } },
-    { "threads", NULL, false, { 0 } },
-    { "ports", NULL, false, { 0 } },
-    { "debugger", NULL, false, { 0 } },
-    { "symbol", NULL, false, { 0 } },
-    { "proxy", NULL, false, { 0 } },
-    { "hooks", NULL, false, { 0 } },
-    { "evidence", NULL, false, { 0 } },
+    { NULL, false, { 0 } },
+    { NULL, false, { 0 } },
+    { NULL, false, { 0 } },
+    { NULL, false, { 0 } },
+    { NULL, false, { 0 } },
+    { NULL, false, { 0 } },
+    { NULL, false, { 0 } },
+    { NULL, false, { 0 } },
+    { NULL, false, { 0 } },
+    { NULL, false, { 0 } },
 };
 
 static const uint8_t *zg_code_pointer(void (*function)(void)) {
@@ -88,6 +91,8 @@ static void zg_bind_guarded(void) {
     gGuarded[5].code = zg_code_pointer((void (*)(void))zg_probe_proxy);
     gGuarded[6].code = zg_code_pointer((void (*)(void))zg_hook_check);
     gGuarded[7].code = zg_code_pointer((void (*)(void))zg_evidence_write);
+    gGuarded[8].code = zg_code_pointer((void (*)(void))zg_probe_self_image);
+    gGuarded[9].code = zg_code_pointer((void (*)(void))zg_probe_rwx);
 }
 
 void zg_hook_snapshot(void) {
@@ -132,7 +137,7 @@ void zg_report_build(ZGReport *report, ZGSignal signals, const char *reason,
 // MARK: - Probes
 
 ZGSignal zg_guard_probe(void) {
-    uint8_t images = 0, threads = 0, ports = 0, hooks = 0;
+    uint8_t images = 0, threads = 0, ports = 0, hooks = 0, rwx = 0, selfImage = 0;
     ZGSignal signals = ZGSignalNone;
 
     pthread_mutex_lock(&gLock);
@@ -144,32 +149,51 @@ ZGSignal zg_guard_probe(void) {
     signals |= zg_probe_frida_symbol();
     signals |= zg_probe_proxy();
     signals |= zg_probe_environment_injection();
+    signals |= zg_probe_self_image(&selfImage);
+    signals |= zg_probe_rwx(&rwx);
     signals |= zg_hook_check(&hooks);
-    gSignals = signals;
+    if (zg_text_state() == 0) signals |= ZGSignalTextModified;
+    // Accumulate, never replace. A Frida hit seen by one watchdog tick must not
+    // be cleared by the next cheap foreground probe: that reset was why a live
+    // attachment could look clean a second later.
+    ZGSignal fresh = signals;
+    gSignals |= signals;
+    signals = gSignals;
 
     ZGReport report;
-    zg_report_build(&report, signals, "probe", images, threads, ports, hooks);
+    zg_report_build(&report, fresh, "probe", images, threads, ports, hooks);
+    report.rwxCount = rwx;
     pthread_mutex_unlock(&gLock);
 
-    if (signals != ZGSignalNone) zg_evidence_write(&report);
+    // Evidence describes what this run saw, not the accumulated state: writing
+    // on every sticky bit would turn the gate's poll into a file churn.
+    if (fresh != ZGSignalNone) zg_evidence_write(&report);
     return signals;
 }
 
 ZGSignal zg_guard_quick_probe(void) {
-    uint8_t threads = 0, hooks = 0;
+    uint8_t threads = 0, hooks = 0, selfImage = 0;
     ZGSignal signals = ZGSignalNone;
 
     pthread_mutex_lock(&gLock);
     signals |= zg_probe_debugger();
     signals |= zg_probe_frida_threads(&threads);
+    signals |= zg_probe_self_image(&selfImage);
+    // getenv and dlsym cost nothing and catch the two cheapest injection
+    // vectors; leaving them out of the probe the gate runs meant the gate could
+    // not see a Frida environment at all.
+    signals |= zg_probe_frida_environment();
+    signals |= zg_probe_frida_symbol();
     signals |= zg_hook_check(&hooks);
-    gSignals = signals;
+    ZGSignal fresh = signals;
+    gSignals |= signals;
+    signals = gSignals;
 
     ZGReport report;
-    zg_report_build(&report, signals, "foreground", 0, threads, 0, hooks);
+    zg_report_build(&report, fresh, "foreground", 0, threads, 0, hooks);
     pthread_mutex_unlock(&gLock);
 
-    if (signals != ZGSignalNone) zg_evidence_write(&report);
+    if (fresh != ZGSignalNone) zg_evidence_write(&report);
     return signals;
 }
 

@@ -55,14 +55,12 @@ for rel in ["ThreeOneOSSix/Protection/AuroraProtection.m",
 # and the layer must be reachable from the one header the Swift side imports.
 guard_dir = root / "ThreeOneOSSix/Protection/Guard"
 guard_names = sorted(p.name for p in guard_dir.iterdir() if p.is_file())
-assert guard_names == ["ZGEvidence.c", "ZGGuard.c", "ZGGuard.h",
-                       "ZGInternal.h", "ZGProbe.c", "ZGUtil.c"], guard_names
+assert guard_names == ["ZGEvidence.c", "ZGGate.c", "ZGGuard.c", "ZGGuard.h",
+                       "ZGInternal.h", "ZGProbe.c", "ZGTamper.c", "ZGUtil.c"], guard_names
 for name in guard_names:
     assert name in project, f"guard file not registered in pbxproj: {name}"
-assert project.count("/* ZGGuard.c in Sources */") == 1
-assert project.count("/* ZGProbe.c in Sources */") == 1
-assert project.count("/* ZGEvidence.c in Sources */") == 1
-assert project.count("/* ZGUtil.c in Sources */") == 1
+for source in ["ZGGuard.c", "ZGProbe.c", "ZGEvidence.c", "ZGUtil.c", "ZGTamper.c", "ZGGate.c"]:
+    assert project.count(f"/* {source} in Sources */") == 1, source
 assert '#import "Protection/Guard/ZGGuard.h"' in bridge
 
 objc = (root / "ThreeOneOSSix/Protection/AuroraProtection.m").read_text()
@@ -73,10 +71,46 @@ assert "AuroraThreat.hostile" in center
 assert "zg_guard_last_evidence()" in center
 
 # The probes must not be able to kill a launch: no exit/abort in the guard.
-for name in ["ZGGuard.c", "ZGProbe.c", "ZGEvidence.c", "ZGUtil.c"]:
+for name in ["ZGGuard.c", "ZGProbe.c", "ZGEvidence.c", "ZGUtil.c", "ZGTamper.c", "ZGGate.c"]:
     text = (guard_dir / name).read_text()
     for forbidden in ["exit(", "abort(", "assert(", "__builtin_trap", "kill("]:
         assert forbidden not in text, (name, forbidden)
+
+# Evidence must never be written where the user (and therefore the attacker) can
+# browse it: UIFileSharingEnabled is on, so Documents is a visible folder.
+evidence = (guard_dir / "ZGEvidence.c").read_text()
+assert '"/Documents"' not in evidence and '"/Documents/VLIZER"' not in evidence
+assert "/Library/Caches/VLIZER" in evidence and "VLIZER" in evidence
+
+# The premium decision must be taken in C, not in a Swift property.
+gate = (guard_dir / "ZGGate.c").read_text()
+assert "zg_gate_open(" in gate and "zg_gate_check(" in gate
+assert "zg_gate_allow(UInt32(ZGGateOpPremium))" in center
+premium = (root / "ThreeOneOSSix/Protection/AuroraPremiumGate.swift").read_text()
+assert "zg_gate_open(UInt32(ZGGateOpPremium))" in premium and "zg_gate_check(UInt32(ZGGateOpPremium), token)" in premium
+
+# Endpoints are sealed in C. The plaintext fallback in these two files only
+# exists for the standalone Swift test build, which has no bridging header, so it
+# must sit inside the branch the app target never compiles.
+for relative in ["ThreeOneOSSix/helpers/AuroraLicenseClient.swift",
+                 "ThreeOneOSSix/helpers/AuroraRemotePolicy.swift"]:
+    text = (root / relative).read_text()
+    assert "zg_sealed(" in text, relative
+    head, separator, tail = text.partition("#else")
+    assert separator, relative
+    assert "sslip.io" not in head, relative
+    assert "sslip.io" in tail, relative
+assert "zg_sealed" in (guard_dir / "ZGGate.c").read_text()
+assert "AURORA_GUARD," in project, "app target must define the AURORA_GUARD condition"
+
+# The post-build step that fills the baseline slot must exist and be referenced.
+assert (root / "scripts/zg_embed_text_hash.py").is_file()
+assert (root / "scripts/seal_runtime_strings.py").is_file()
+assert (root / "scripts/check_sealed_endpoints.py").is_file()
+harden = (root / "scripts/harden_ipa.sh").read_text()
+assert "zg_embed_text_hash.py" in harden
+workflow = (root / ".github/workflows/build-unsigned-ipa.yml").read_text()
+assert "zg_embed_text_hash.py" in workflow and "check_sealed_endpoints.py" in workflow
 
 # Balanced braces in the pbxproj is the cheapest parse proxy available offline.
 assert project.count("{") == project.count("}"), "unbalanced pbxproj braces"

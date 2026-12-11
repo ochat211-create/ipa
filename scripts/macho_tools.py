@@ -42,7 +42,12 @@ def text_range(path):
             section = body[cursor:cursor + 80]
             name = section[0:16].split(b"\0")[0]
             if name == b"__text":
-                size, offset = struct.unpack_from("<QQ", section, 40)
+                # struct section_64: addr(u64 @32), size(u64 @40), offset(u32 @48).
+                # Reading offset as a Q here folded `align` into the high word and
+                # produced a byte offset in the billions, so harden_ipa.sh hashed
+                # an empty range and baked a digest that could never match.
+                size = struct.unpack_from("<Q", section, 40)[0]
+                offset = struct.unpack_from("<I", section, 48)[0]
                 return offset, size
             cursor += 80
     raise SystemExit("__TEXT,__text not found")

@@ -28,6 +28,14 @@ typedef NS_OPTIONS(uint32_t, AuroraThreat) {
     /// Set only when two or more instrumentation signals agree. A single bit is
     /// a developer's machine; two at once is somebody working on the binary.
     AuroraThreatHostile        = 1u << 13,
+    /// `__TEXT,__text` no longer matches the digest baked in after the build.
+    /// Carried by the C guard rather than by the Info.plist comparison, so the
+    /// baseline lives in the binary and not in a plist an attacker can rewrite.
+    AuroraThreatTextDigest     = 1u << 14,
+    /// Executable and writable mapping in this process: dump or hook arena.
+    AuroraThreatRWXMemory      = 1u << 15,
+    /// A guard function resolved outside the main executable image.
+    AuroraThreatSelfImage      = 1u << 16,
 };
 
 /// Runs the static probes once. Safe to call more than once; later calls return

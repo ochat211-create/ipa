@@ -201,3 +201,58 @@ enum in `ZGInternal.h`; the script prints the enum lines to paste.
 - The evidence writer uses `HOME` and `TMPDIR`. Both are set inside an iOS app
   container; if Apple ever changes that, the writer silently writes nothing and
   the probes still work.
+
+# Authoritative gate (1.2)
+
+While the premium decision lived in Swift, `allowsPremiumWork` was one method
+reachable through Swift metadata: stub it to `true` and every probe in the guard
+keeps running for nothing. The decision now lives in `ZGGate.c`.
+
+- `zg_gate_open(op)` runs the cheap probes, folds the hard bits and the prologue
+  snapshot into a verdict, and returns a 64-bit token:
+  `HMAC-SHA256(per-process random key, op ‖ 45 s window ‖ build seed)`.
+- `zg_gate_check(op, token)` recomputes and compares in constant time over the
+  current and the previous window. A caller that returns `true` without a token
+  verifies nothing, and a token minted for one operation fails for another.
+- Signals latch for the process lifetime. `zg_guard_probe` used to overwrite the
+  mask, so a Frida hit seen by one watchdog tick disappeared at the next cheap
+  foreground probe.
+- `ZGSignalDebugger` is not in the deny set: the exception-port probe cannot tell
+  Xcode apart from an attach, and locking out legitimate builds is the worse bug.
+  A debugger that patches code trips the prologue snapshot, which is in the set.
+
+# Code digest and memory checks (1.2)
+
+- `__TEXT,__text` is hashed in C and compared against a 64-character slot in
+  `kTextHashSlot`. `scripts/zg_embed_text_hash.py` fills it after `strip` and
+  before signing. Signing rewrites the Mach-O header but never section contents,
+  so the baseline survives codesign, `install_name_tool` and a re-sign with
+  somebody else's certificate. An unpatched slot reports "unknown" and stays
+  silent rather than failing a local build.
+- `mach_vm_region` walks every mapping looking for executable+writable pages
+  above 64 KB; `__TEXT` itself must never be writable. A dumped or hooked process
+  usually has one, a hardened one does not. The size floor keeps JIT pages out.
+- Each guard function is resolved with `dladdr` and its image base compared to
+  the main executable. A guard function that resolves into a library has been
+  replaced.
+
+# Endpoints and pinning (1.2)
+
+- Licence and status endpoints are XOR-sealed in `ZGGate.c` and decoded at first
+  use, so `strings` on the image does not name the licence host. The table is
+  owned by `scripts/seal_runtime_strings.py`; `scripts/check_sealed_endpoints.py`
+  fails the build if a plaintext copy survives.
+- `scripts/pin_certificates.py --host HOST --plist Info.plist` writes
+  `AuroraPinHost` and `AuroraPinSHA256` for every certificate in the live chain.
+  `AuroraNetworkGuard` accepts a connection when any presented certificate
+  matches any pin and cancels it when none do. Pinning the whole chain means a
+  leaf rotation inside the same CA keeps working. Without pins, the previous
+  trust-on-first-use behaviour stays.
+
+# Evidence visibility (1.2)
+
+`.vlizer` files are written to `Library/Caches`, `Library/Application Support`
+and `tmp` only. `UIFileSharingEnabled` is on for the file browser, so the old
+`Documents` copies were visible in Files.app — deleting one and watching which
+probe stopped firing is a free feedback channel. Body fields are `c0`–`c4`
+counters rather than the names of the probes that fired.

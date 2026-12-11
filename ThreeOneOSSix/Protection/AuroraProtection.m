@@ -329,6 +329,9 @@ static uint32_t aurora_guard_mask(void) {
     if (signals & ZGSignalInlineHook) mask |= AuroraThreatHook;
     if (signals & ZGSignalProxy) mask |= AuroraThreatProxy;
     if (signals & ZGSignalEnvInjection) mask |= AuroraThreatEnvInjection;
+    if (signals & ZGSignalTextModified) mask |= AuroraThreatTextDigest;
+    if (signals & ZGSignalRWXRegion) mask |= AuroraThreatRWXMemory;
+    if (signals & ZGSignalSelfImage) mask |= AuroraThreatSelfImage;
     if (zg_guard_hostile()) mask |= AuroraThreatHostile;
     return mask;
 }
@@ -336,7 +339,8 @@ static uint32_t aurora_guard_mask(void) {
 /// Bits this file does not probe itself; recomputed wholesale on every recheck.
 static const uint32_t AuroraGuardBits =
     AuroraThreatFrida | AuroraThreatHook | AuroraThreatProxy |
-    AuroraThreatEnvInjection | AuroraThreatHostile;
+    AuroraThreatEnvInjection | AuroraThreatHostile |
+    AuroraThreatTextDigest | AuroraThreatRWXMemory | AuroraThreatSelfImage;
 
 #pragma mark - Entry points
 
@@ -391,9 +395,10 @@ uint32_t aurora_protection_start(void) {
         zg_guard_install(aurora_protection_watermark().UTF8String,
                          aurora_protection_build_salt().UTF8String);
         g_threats = run_static_probes();
-        aurora_protection_log(@"guard: mask=0x%x hostile=%d evidence=%s",
-                              g_threats, zg_guard_hostile(),
-                              zg_guard_last_evidence() ?: "(none)");
+        // One opaque character. The old format spelled out the mask, the hostile
+        // flag and the evidence path, which is a debugging map for the attacker
+        // and is visible in the app's own log screen.
+        aurora_protection_log(@"%c", g_threats == 0 ? '.' : '!');
     });
     return g_threats;
 }
@@ -422,5 +427,5 @@ void aurora_protection_log(NSString *format, ...) {
     va_start(args, format);
     NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
-    NSLog(@"[protection] %@", message);
+    NSLog(@"%@", message);
 }

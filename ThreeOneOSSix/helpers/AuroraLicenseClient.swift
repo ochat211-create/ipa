@@ -27,8 +27,21 @@ struct AuroraLicenseClient {
     let transport: URLSession
     let receiptVerifier: AuroraLicenseReceiptVerifier
 
+    /// In the app target the endpoint comes from the C gate's sealed table, so
+    /// the licence host never appears in `strings`. The literal branch only
+    /// exists for the standalone Swift test build, which compiles this file
+    /// without the bridging header and therefore has no `zg_sealed`.
+    static var defaultBaseURL: URL {
+        #if AURORA_GUARD
+        let raw = String(cString: zg_sealed(UInt32(ZGSealedLicenseURL)))
+        #else
+        let raw = "https://43-156-44-219.sslip.io/api/v1/ipa/v2/license"
+        #endif
+        return URL(string: raw) ?? URL(string: "https://invalid.local/api/v1/ipa/v2/license")!
+    }
+
     init(
-        baseURL: URL = URL(string: "https://43-156-44-219.sslip.io/api/v1/ipa/v2/license")!,
+        baseURL: URL = AuroraLicenseClient.defaultBaseURL,
         transport: URLSession? = nil,
         receiptVerifier: AuroraLicenseReceiptVerifier = AuroraLicenseReceiptVerifier()
     ) {
@@ -177,6 +190,33 @@ enum AuroraNetworkGuard {
         return Data(SHA256.hash(data: raw))
     }
 
+    // MARK: - Certificate pins
+
+    /// SHA-256 of every certificate in the presented chain, lowercase hex.
+    private static func chainHashes(_ trust: SecTrust) -> [String] {
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] else { return [] }
+        return chain.compactMap { certificate in
+            let der = SecCertificateCopyData(certificate) as Data
+            return SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
+        }
+    }
+
+    /// Pins written by `scripts/pin_certificates.py` at packaging time.
+    ///
+    /// The previous version was trust-on-first-use only: it stored whatever key
+    /// the first connection presented and flagged a change afterwards, which
+    /// means the one connection an attacker needs is the one that gets pinned.
+    /// A host with a real list of certificate hashes gets a hard check instead.
+    /// The list carries the whole chain (leaf, intermediate, root), so a
+    /// certificate rotation inside the same CA keeps working.
+    private static var pinnedConfiguration: (host: String, hashes: Set<String>)? {
+        guard let host = Bundle.main.object(forInfoDictionaryKey: "AuroraPinHost") as? String,
+              !host.isEmpty,
+              let list = Bundle.main.object(forInfoDictionaryKey: "AuroraPinSHA256") as? [String],
+              !list.isEmpty else { return nil }
+        return (host.lowercased(), Set(list.map { $0.lowercased() }))
+    }
+
     /// Server-trust challenge handler shared by every protected session.
     static func handle(_ challenge: URLAuthenticationChallenge,
                        completion: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
@@ -190,7 +230,19 @@ enum AuroraNetworkGuard {
             completion(.cancelAuthenticationChallenge, nil)
             return
         }
+
         let host = challenge.protectionSpace.host
+        if let pinned = pinnedConfiguration, pinned.host == host.lowercased() {
+            let presented = chainHashes(trust)
+            guard presented.contains(where: pinned.hashes.contains) else {
+                lastMismatch = true
+                completion(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            completion(.useCredential, URLCredential(trust: trust))
+            return
+        }
+
         guard let pin = leafPublicKeyHash(trust) else {
             completion(.performDefaultHandling, nil)
             return

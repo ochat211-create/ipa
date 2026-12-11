@@ -1,14 +1,17 @@
 // language: C, file: ZGEvidence.c, target: iOS 16+, arm64
 //
 // Writes the `.vlizer` evidence file. One probe run writes the same document to
-// four container locations, so deleting the visible folder in Files.app does not
-// clear the trail: Documents, Library/Caches, Library/Application Support and
-// tmp. Each file is named after the UTC time plus the per-build watermark, and
+// every container location that is not exposed to the user: Library/Caches,
+// Library/Application Support and tmp. Documents is deliberately excluded —
+// `UIFileSharingEnabled` is on, so a file there is visible in Files.app and a
+// visible evidence folder tells an attacker which probe to silence next.
+//
+// Each file is named after the UTC time plus the per-build watermark, and
 // carries an HMAC over its own body keyed with the watermark and build salt, so
 // two copies can be compared and a hand-edited copy is obvious.
 //
-// The body deliberately records counts, not the names of what was found. The
-// file is readable from the container by whoever is attacking the binary, and a
+// The body records counters, not the names of what was found. The file is
+// readable from the container by whoever is attacking the binary, and a
 // document that names the probe that fired is a map to the patch.
 #include "ZGInternal.h"
 
@@ -87,21 +90,18 @@ static size_t zg_evidence_dirs(char paths[ZG_MAX_EVIDENCE_DIRS][512]) {
     size_t count = 0;
 
     if (home && home[0] != '\0') {
+        // Nothing under Documents any more. `UIFileSharingEnabled` is on for the
+        // file browser, so a file in Documents is a file the user sees, and a
+        // visible evidence folder is a free feedback channel: delete it, watch
+        // which probe stops firing, patch that one. Caches and Application
+        // Support are both outside the shared file list.
         static const char *suffixes[] = {
-            // Documents itself, not only the subfolder: the first file somebody
-            // sees in Files.app is the warning, and it survives deleting the
-            // folder that holds the rest.
-            "/Documents",
-            "/Documents/VLIZER",
             "/Library/Caches/VLIZER",
             "/Library/Application Support/VLIZER",
-            "/tmp/VLIZER",
         };
         for (size_t index = 0; index < sizeof(suffixes) / sizeof(suffixes[0]); index++) {
             if (count >= ZG_MAX_EVIDENCE_DIRS) break;
             snprintf(paths[count], 512, "%s%s", home, suffixes[index]);
-            // A directory that does not exist yet but whose parent does is still
-            // useful; mkdir_p will create it below.
             count++;
         }
     }
@@ -186,10 +186,9 @@ static size_t zg_build_body(const ZGReport *report, const char *stamp,
     zg_sanitize_watermark(mark, sizeof(mark));
 
     int written = snprintf(out, capacity,
-        "{\"schema\":\"vlizer/3\",\"at\":\"%s\",\"reason\":\"%s\","
+        "{\"schema\":\"vlizer/4\",\"at\":\"%s\",\"reason\":\"%s\","
         "\"signals\":\"0x%08x\",\"bits\":%u,\"hostile\":%s,"
-        "\"images\":%u,\"threads\":%u,\"ports\":%u,\"hooked\":%u,"
-        "\"proxy\":%s,\"debugger\":%s,"
+        "\"c0\":%u,\"c1\":%u,\"c2\":%u,\"c3\":%u,\"c4\":%u,"
         "\"watermark\":\"%s\",\"seed\":\"%08x\",\"app\":\"%s\","
         "\"os\":\"%s\",\"model\":\"%s\",\"pid\":%d}",
         stamp,
@@ -201,8 +200,7 @@ static size_t zg_build_body(const ZGReport *report, const char *stamp,
         (unsigned)report->threadCount,
         (unsigned)report->portCount,
         (unsigned)report->hookCount,
-        report->proxy ? "true" : "false",
-        report->debugger ? "true" : "false",
+        (unsigned)report->rwxCount,
         mark,
         (unsigned)zg_guard_seed(),
         app, os, model, (int)getpid());

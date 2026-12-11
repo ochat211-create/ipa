@@ -24,7 +24,8 @@ enum AuroraProtectionCenter {
     /// an injected library is only degraded, since the sandbox chain may still
     /// work exactly as designed.
     private static func classify(_ mask: UInt32) -> Verdict {
-        let hard = AuroraThreat.textModified.rawValue | AuroraThreat.foreignSigner.rawValue
+        let hard = AuroraThreat.textModified.rawValue | AuroraThreat.foreignSigner.rawValue |
+            AuroraThreat.textDigest.rawValue
         let code = AuroraVerdictVM.verdict(
             mask: mask, hardMask: hard, assetIntact: assetIntact,
             debugEntitlementBit: AuroraThreat.debugEntitlement.rawValue) ?? 1
@@ -60,7 +61,7 @@ enum AuroraProtectionCenter {
         fridaSeen = AuroraFridaWatch.evaluate()
         networkSignal = AuroraNetworkGuard.proxyActive || AuroraNetworkGuard.lastMismatch
         record(aurora_protection_start(), reason: "launch")
-        log("protection: verdict=\(verdict.rawValue) watermark=\(watermark) build=\(buildDigest.prefix(12))")
+        log("p: \(verdict.rawValue) \(watermark)")
     }
 
     /// Foreground entry. Cheap probes only; static results are cached.
@@ -75,31 +76,12 @@ enum AuroraProtectionCenter {
         let previous = verdict
         threats = mask
         verdict = classify(mask)
-        if verdict != previous || !started {
-            log("protection: \(reason) mask=0x\(String(mask, radix: 16)) verdict=\(verdict.rawValue)")
+        // No signal names here on purpose. The previous version logged a
+        // human-readable list ("frida, inline-hook, proxy"), which put the whole
+        // bit-to-probe mapping in the shipped binary for anyone with `strings`.
+        if verdict != previous {
+            log("p: \(reason) \(verdict.rawValue)")
         }
-        if mask != 0, let names = threatNames(mask) {
-            log("protection: signals \(names.joined(separator: ", "))")
-        }
-    }
-
-    private static func threatNames(_ mask: UInt32) -> [String]? {
-        var names: [String] = []
-        if mask & AuroraThreat.debugger.rawValue != 0 { names.append("debugger") }
-        if mask & AuroraThreat.jailbreak.rawValue != 0 { names.append("jailbreak") }
-        if mask & AuroraThreat.injectedImage.rawValue != 0 { names.append("injected-image") }
-        if mask & AuroraThreat.restrictMissing.rawValue != 0 { names.append("no-restrict") }
-        if mask & AuroraThreat.textModified.rawValue != 0 { names.append("text-modified") }
-        if mask & AuroraThreat.foreignSigner.rawValue != 0 { names.append("foreign-signer") }
-        if mask & AuroraThreat.debugEntitlement.rawValue != 0 { names.append("debug-entitlement") }
-        if mask & AuroraThreat.signatureInvalid.rawValue != 0 { names.append("signature-invalid") }
-        if mask & AuroraThreat.imagesModified.rawValue != 0 { names.append("images-modified") }
-        if mask & AuroraThreat.frida.rawValue != 0 { names.append("frida") }
-        if mask & AuroraThreat.hook.rawValue != 0 { names.append("inline-hook") }
-        if mask & AuroraThreat.proxy.rawValue != 0 { names.append("proxy") }
-        if mask & AuroraThreat.envInjection.rawValue != 0 { names.append("dyld-injection") }
-        if mask & AuroraThreat.hostile.rawValue != 0 { names.append("hostile-instrumentation") }
-        return names.isEmpty ? nil : names
     }
 
     /// Most recent `.vlizer` evidence file, for the diagnostics screen. Nil when
@@ -119,7 +101,13 @@ enum AuroraProtectionCenter {
     /// Premium work is refused only when the binary itself has been altered.
     /// A debugger attached to a CI build, or a jailbroken device, still gets the
     /// full feature set.
-    static var allowsPremiumWork: Bool { verdict != .compromised }
+    ///
+    /// The decision is taken in the C gate, not here. While it was this property,
+    /// stubbing one Swift method returned `true` and every probe in the guard
+    /// kept running for nothing.
+    static var allowsPremiumWork: Bool {
+        zg_gate_allow(UInt32(ZGGateOpPremium)) && verdict != .compromised
+    }
 
     /// One-line environment for crash reports and the diagnostics screen.
     static var environment: String {

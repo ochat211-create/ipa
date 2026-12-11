@@ -15,12 +15,13 @@
 #   --entitlements FILE                   entitlements plist (default: bundle one)
 #   --watermark VALUE                     per-copy trace value (default: UUID)
 #   --min-version X.Y.Z                   baked version floor fallback
+#   --pin-host HOST                       pin the TLS chain of HOST into the plist
 #   --seal-assets                         encrypt Config/sealed assets
 #   --no-restrict-check                   do not fail when __RESTRICT is absent
 set -euo pipefail
 
 APP=""; IPA=""; OUT=""; IDENTITY=""; TEAM_ID=""; ENTITLEMENTS=""
-WATERMARK=""; MIN_VERSION=""; SEAL=0; RESTRICT_CHECK=1
+WATERMARK=""; MIN_VERSION=""; SEAL=0; RESTRICT_CHECK=1; PIN_HOST=""
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 
@@ -34,6 +35,7 @@ while [[ $# -gt 0 ]]; do
     --entitlements) ENTITLEMENTS="$2"; shift 2 ;;
     --watermark) WATERMARK="$2"; shift 2 ;;
     --min-version) MIN_VERSION="$2"; shift 2 ;;
+    --pin-host) PIN_HOST="$2"; shift 2 ;;
     --seal-assets) SEAL=1; shift ;;
     --no-restrict-check) RESTRICT_CHECK=0; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -94,6 +96,20 @@ read -r OFFSET SIZE < <(python3 "$HERE/macho_tools.py" text-range "$BIN")
 /usr/libexec/PlistBuddy -c "Delete :AuroraTextSHA256" "$APP/Info.plist" 2>/dev/null || true
 DIGEST="$(dd if="$BIN" bs=1 skip="$OFFSET" count="$SIZE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
 /usr/libexec/PlistBuddy -c "Add :AuroraTextSHA256 string $DIGEST" "$APP/Info.plist"
+
+# The C guard compares its own hash of __TEXT,__text against a slot inside the
+# binary, so the baseline travels with the code instead of living only in a plist
+# an attacker can rewrite. This must run before codesign: signing rewrites the
+# Mach-O header, and patching afterwards would invalidate the signature. The
+# digest itself is unaffected because signing never touches section contents.
+python3 "$HERE/zg_embed_text_hash.py" "$BIN"
+
+# Optional hard pin of the licence host's TLS chain. Without it the app keeps the
+# trust-on-first-use behaviour; with it a wrong certificate is refused outright.
+if [[ -n "$PIN_HOST" ]]; then
+  python3 "$HERE/pin_certificates.py" --host "$PIN_HOST" --plist "$APP/Info.plist" || \
+    echo "warning: could not pin $PIN_HOST; app keeps trust-on-first-use" >&2
+fi
 
 # Manifest for every loaded bundle image; absent manifest fails open at runtime.
 python3 "$HERE/image_manifest.py" "$APP"

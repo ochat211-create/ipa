@@ -1,3 +1,23 @@
+## 1.2 — authoritative C gate, code digest, sealed endpoints
+
+- The premium decision moves out of Swift. `AuroraProtectionCenter.allowsPremiumWork` and `AuroraPremiumGate.authorize()` now ask `zg_gate_open` / `zg_gate_check` in `Protection/Guard/ZGGate.c`, which returns a 64-bit token derived from a random per-process key over the operation, a 45 s window and the build seed. A patched Swift method can still return `true`; it cannot mint a token that verifies.
+- Signal bits now latch for the life of the process. A Frida attachment seen by one watchdog tick used to be cleared by the next cheap foreground probe, which made a live session look clean a second later.
+- Add `Protection/Guard/ZGTamper.c`: SHA-256 over `__TEXT,__text` compared against a digest baked into a reserved slot after the build (`scripts/zg_embed_text_hash.py`), `mach_vm_region` sweep for executable+writable mappings, a writable-`__TEXT` check, and a self-image check that proves a guard function still resolves to the main executable.
+- Fix `scripts/macho_tools.py`: the `__text` offset was read as a 64-bit field, folding `align` into the high word, so `harden_ipa.sh` hashed an empty range and wrote an `AuroraTextSHA256` that could never match — every hardened build would have been reported as modified.
+- `.vlizer` evidence no longer writes to `Documents` or `Documents/VLIZER`. `UIFileSharingEnabled` is on, so those files were visible in Files.app and gave an attacker a delete-and-watch feedback loop. Body fields are now `c0`–`c4` counters instead of probe names.
+- Licence endpoints are XOR-sealed in `ZGGate.c` behind `zg_sealed()`; `scripts/seal_runtime_strings.py` owns the table and `scripts/check_sealed_endpoints.py` fails the build if a plaintext endpoint survives in the Mach-O.
+- Add hard certificate pinning: `scripts/pin_certificates.py` writes `AuroraPinHost` / `AuroraPinSHA256` for the whole chain, and `AuroraNetworkGuard` cancels the connection when nothing matches. Trust-on-first-use stays as the fallback when no pins are baked.
+- Add `--pin-host` to `harden_ipa.sh`; the text-hash slot is filled there and in the CI packaging step, both before signing.
+- Remove the signal names from runtime logs and the probe labels from the hook-snapshot table, which had been a labelled map of what is measured.
+- Verified on the host: C syntax for every guard unit on both the host and a stubbed Darwin branch, a runtime harness for the gate (mint, verify, forged and cross-operation tokens rejected, denial on a Frida signal, latching), the sealed tables against their enums, evidence written only to `Library/Caches` / `Application Support` / `tmp`, the digest embedder against a synthetic Mach-O and against the shipped 1.1 binary, and `Tests/check_protection.py`, `check_aurora_project.py`, `check_release_security.py`. Not verified: the Xcode build and on-device behaviour — no Apple toolchain here.
+
+## 1.1 — iOS SDK header portability
+
+- `ZGGuard.c` no longer includes `<sys/ptrace.h>`: the iPhoneOS SDK does not ship that header, so `PT_DENY_ATTACH` (31) and the `ptrace` prototype are declared locally. The real header is still used when it exists, so nothing changes on a macOS SDK.
+- `ZGProbe.c` drops `<sys/proc.h>`, `struct kinfo_proc` and `P_TRACED`. Debugger detection now reads the breakpoint exception port of the task (`task_get_exception_ports`, `EXC_MASK_BREAKPOINT`), which carries the same signal through headers present in both SDKs. The returned send rights are deallocated — the watchdog would otherwise leak a port name per tick.
+- `AuroraProtection.m` keeps its `P_TRACED` check where the SDK provides `<sys/proc.h>` (`__has_include`) and falls back to the same exception-port check where it does not.
+- Verified on the host: C syntax of every guard translation unit, the new Darwin branch checked against the real Mach signatures, `Tests/check_protection.py`, `check_aurora_project.py` and `check_release_security.py`. Not verified: the Xcode build itself — that is the next thing the runner will report.
+
 ## 1.1 — C guard core, Frida hardening, `.vlizer` evidence everywhere
 
 - Move every instrumentation probe into a C core (`Protection/Guard/`) with no Swift or Objective-C in the call path: seven Frida legs (loaded images, thread names via `THREAD_EXTENDED_INFO`, loopback 27042/27043, `FRIDA*` environment, `DYLD_INSERT_LIBRARIES`, `dlsym("frida_agent_main")`, gadget), `PT_DENY_ATTACH` in Release, `P_TRACED` polling, system-proxy detection, and an inline-hook check that compares the first 16 bytes of every guard function against a snapshot taken at install.

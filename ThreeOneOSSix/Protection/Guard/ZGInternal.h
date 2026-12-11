@@ -42,6 +42,9 @@ typedef enum {
     ZGStrHttpProxy,
     ZGStrHttpsProxy,
     ZGStrScoped,
+    ZGStrMobileSubstrate,
+    ZGStrTweakInject,
+    ZGStrVarPath,
     ZGStrCount
 } ZGStringID;
 
@@ -95,6 +98,23 @@ ZGSignal zg_probe_frida_environment(void);
 ZGSignal zg_probe_frida_symbol(void);
 ZGSignal zg_probe_proxy(void);
 ZGSignal zg_probe_environment_injection(void);
+ZGSignal zg_probe_self_image(uint8_t *count);
+
+// MARK: - Tamper
+
+/// SHA-256 over `__TEXT,__text` of the main image. False when the image header
+/// cannot be parsed.
+bool zg_text_digest(uint8_t out[32]);
+
+/// The digest baked in after the build, or false when the slot was never
+/// patched (an unsigned local build), in which case the check stays silent.
+bool zg_text_expected(uint8_t out[32]);
+
+/// 1 = match, 0 = mismatch, -1 = no baseline to compare against.
+int zg_text_state(void);
+
+/// Executable and writable mappings inside this process.
+ZGSignal zg_probe_rwx(uint8_t *count);
 
 // MARK: - Hook snapshot
 
@@ -117,6 +137,7 @@ typedef struct {
     uint8_t threadCount;
     uint8_t portCount;
     uint8_t hookCount;
+    uint8_t rwxCount;
     bool proxy;
     bool debugger;
     bool hostile;

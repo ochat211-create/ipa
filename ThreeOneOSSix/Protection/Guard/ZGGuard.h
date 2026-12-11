@@ -37,6 +37,12 @@ enum {
     ZGSignalInlineHook       = 1u << 6,
     ZGSignalProxy            = 1u << 7,
     ZGSignalEnvInjection     = 1u << 8,
+    /// Code bytes differ from the digest baked in after the build.
+    ZGSignalTextModified     = 1u << 9,
+    /// Executable + writable mapping owned by this process: dump or hook page.
+    ZGSignalRWXRegion        = 1u << 10,
+    /// A guard function resolves outside the main executable image.
+    ZGSignalSelfImage        = 1u << 11,
 };
 
 /// Bits that only show up when something is instrumenting the running process.
@@ -45,7 +51,24 @@ enum {
 #define ZG_INSTRUMENTATION_BITS \
     (ZGSignalDebugger | ZGSignalFridaImage | ZGSignalFridaThread | \
      ZGSignalFridaPort | ZGSignalFridaEnvironment | ZGSignalFridaSymbol | \
-     ZGSignalInlineHook)
+     ZGSignalInlineHook | ZGSignalRWXRegion | ZGSignalSelfImage)
+
+/// Bits that mean the code itself is no longer the code that was built. These
+/// are not instrumentation, so they do not need a quorum.
+#define ZG_HARD_BITS (ZGSignalTextModified)
+
+/// Everything the gate refuses on. A single Frida or hook bit is enough here:
+/// the gate guards paid features, and a paid feature running under an
+/// instrumented process is the case this layer exists for.
+///
+/// `ZGSignalDebugger` is deliberately absent. A debugger alone is a developer
+/// with Xcode attached, and the exception-port probe cannot tell that apart from
+/// an actual attach; refusing on it would lock out legitimate builds. A debugger
+/// that patches code trips the prologue snapshot, which is in this set.
+#define ZG_GATE_DENY_BITS \
+    (ZG_HARD_BITS | ZGSignalFridaImage | ZGSignalFridaThread | ZGSignalFridaPort | \
+     ZGSignalFridaEnvironment | ZGSignalFridaSymbol | ZGSignalInlineHook | \
+     ZGSignalSelfImage)
 
 /// Arms the guard: decodes the marker table, snapshots the code of every probe
 /// (so a later inline hook is visible), runs a full probe and starts the
@@ -82,6 +105,56 @@ uint32_t zg_guard_seed(void);
 
 /// Stops the watchdog. The probes stay usable; this exists for tests.
 void zg_guard_stop(void);
+
+// MARK: - Authoritative gate
+//
+// The premium decision used to live in Swift, which meant one patched method
+// returned `true` and every probe in this file could keep running uselessly.
+// The decision now lives here: `zg_gate_open` runs the cheap probes, folds the
+// hard bits and the hook snapshot into a verdict, and returns a 64-bit token
+// derived from a per-process random key. `zg_gate_check` recomputes and compares
+// it in constant time, so a caller cannot upgrade a refusal into an approval by
+// returning a boolean of its own.
+//
+// This is still client-side code: somebody who can patch this file can patch the
+// gate too. What it removes is the single-method bypass, which is the cheap one.
+
+typedef uint64_t ZGToken;
+
+enum {
+    ZGGateOpPremium = 1,
+    ZGGateOpLicense = 2,
+    ZGGateOpVPN     = 3,
+};
+
+/// Non-zero when the operation is allowed at this moment, zero when refused.
+ZGToken zg_gate_open(uint32_t op);
+
+/// Re-evaluates the gate and compares the token in constant time.
+bool zg_gate_check(uint32_t op, ZGToken token);
+
+/// Convenience for call sites that only need the boolean: opens and immediately
+/// verifies, so the caller never holds a token it could forge by returning true.
+bool zg_gate_allow(uint32_t op);
+
+/// Drops the cached decision. The next call re-runs the probes.
+void zg_gate_revoke(void);
+
+// MARK: - Sealed runtime strings
+//
+// Endpoints and other identifiers that used to sit in the Swift binary as plain
+// literals. They are stored XOR-sealed in the guard and decoded on first use, so
+// `strings` on the shipped image does not name the licence host. Regenerate with
+// `scripts/seal_runtime_strings.py --set ...`.
+
+typedef enum {
+    ZGSealedLicenseURL = 0,
+    ZGSealedStatusURL,
+    ZGSealedCount
+} ZGSealedID;
+
+/// Decoded string for `id`, or "" when the table does not carry it.
+const char *zg_sealed(uint32_t id);
 
 #ifdef __cplusplus
 }

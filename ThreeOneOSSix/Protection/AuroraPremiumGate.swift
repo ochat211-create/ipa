@@ -94,7 +94,13 @@ actor AuroraPremiumGate {
             case .enter:
                 step = .threat
             case .threat:
-                step = AuroraProtectionCenter.allowsPremiumWork ? .lease : .refuse("BINARY_MODIFIED")
+                // The token comes from the C gate. Whatever a patched caller
+                // returns, it cannot mint one, so the check below is the part
+                // that actually holds.
+                let token = zg_gate_open(UInt32(ZGGateOpPremium))
+                let verified = token != 0 && zg_gate_check(UInt32(ZGGateOpPremium), token)
+                step = (verified && AuroraProtectionCenter.verdict != .compromised)
+                    ? .lease : .refuse("BINARY_MODIFIED")
             case .lease:
                 step = lease == nil ? .refuse("NO_LEASE") : .expiry
             case .expiry:
