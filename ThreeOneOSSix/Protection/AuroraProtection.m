@@ -10,7 +10,16 @@
 #include <mach-o/loader.h>
 #include <sys/sysctl.h>
 #include <sys/stat.h>
+#include <mach/mach.h>
+#include <mach/exception_types.h>
+#include <mach/thread_status.h>
+// P_TRACED and struct kinfo_proc come from <sys/proc.h>, which is a macOS
+// header. Include it when the SDK ships it and fall back to the breakpoint
+// exception port check below when it does not.
+#if __has_include(<sys/proc.h>)
 #include <sys/proc.h>
+#define AURORA_HAS_KINFO_PROC 1
+#endif
 #include <stdarg.h>
 #include <string.h>
 #include <unistd.h>
@@ -120,12 +129,32 @@ NSString *aurora_protection_build_digest(void) {
 #pragma mark - Debugger
 
 BOOL aurora_protection_is_debugged(void) {
+#if defined(AURORA_HAS_KINFO_PROC)
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
     struct kinfo_proc info;
     memset(&info, 0, sizeof(info));
     size_t size = sizeof(info);
     if (sysctl(mib, 4, &info, &size, NULL, 0) != 0) return NO;
     return (info.kp_proc.p_flag & P_TRACED) != 0;
+#else
+    exception_mask_t masks[EXC_TYPES_COUNT];
+    mach_port_t ports[EXC_TYPES_COUNT];
+    exception_behavior_t behaviors[EXC_TYPES_COUNT];
+    thread_state_flavor_t flavors[EXC_TYPES_COUNT];
+    mach_msg_type_number_t received = 0;
+    memset(masks, 0, sizeof(masks));
+    memset(ports, 0, sizeof(ports));
+    memset(behaviors, 0, sizeof(behaviors));
+    memset(flavors, 0, sizeof(flavors));
+    if (task_get_exception_ports(mach_task_self(), EXC_MASK_BREAKPOINT, masks, &received,
+                                 ports, behaviors, flavors) != KERN_SUCCESS) return NO;
+    BOOL attached = NO;
+    for (mach_msg_type_number_t index = 0; index < received; index++) {
+        if (ports[index] != MACH_PORT_NULL) attached = YES;
+        if (ports[index] != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), ports[index]);
+    }
+    return attached;
+#endif
 }
 
 #pragma mark - Entitlement
