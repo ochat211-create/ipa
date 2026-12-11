@@ -11,7 +11,7 @@ project = (root / "ThreeOneOSSix.xcodeproj/project.pbxproj").read_text()
 
 swift = sorted(p.name for p in (root / "ThreeOneOSSix/Protection").glob("*.swift"))
 objc = sorted(p.name for p in (root / "ThreeOneOSSix/Protection").glob("*.m"))
-assert len(swift) == 13, swift
+assert len(swift) == 14, swift
 assert len(objc) == 1, objc
 
 for name in swift + objc:
@@ -55,11 +55,14 @@ for rel in ["ThreeOneOSSix/Protection/AuroraProtection.m",
 # and the layer must be reachable from the one header the Swift side imports.
 guard_dir = root / "ThreeOneOSSix/Protection/Guard"
 guard_names = sorted(p.name for p in guard_dir.iterdir() if p.is_file())
-assert guard_names == ["ZGEvidence.c", "ZGGate.c", "ZGGuard.c", "ZGGuard.h",
-                       "ZGInternal.h", "ZGProbe.c", "ZGTamper.c", "ZGUtil.c"], guard_names
+assert guard_names == ["Aurora.zvm", "ZGCrypto.c", "ZGCrypto.h", "ZGEvidence.c",
+                       "ZGGate.c", "ZGGuard.c", "ZGGuard.h", "ZGInternal.h",
+                       "ZGLicense.c", "ZGLicense.h", "ZGProbe.c", "ZGTamper.c",
+                       "ZGUtil.c", "ZGVM.c", "ZGVM.h", "zgvm_map.h"], guard_names
 for name in guard_names:
     assert name in project, f"guard file not registered in pbxproj: {name}"
-for source in ["ZGGuard.c", "ZGProbe.c", "ZGEvidence.c", "ZGUtil.c", "ZGTamper.c", "ZGGate.c"]:
+for source in ["ZGGuard.c", "ZGProbe.c", "ZGEvidence.c", "ZGUtil.c", "ZGTamper.c",
+               "ZGGate.c", "ZGCrypto.c", "ZGLicense.c", "ZGVM.c"]:
     assert project.count(f"/* {source} in Sources */") == 1, source
 assert '#import "Protection/Guard/ZGGuard.h"' in bridge
 
@@ -71,7 +74,8 @@ assert "AuroraThreat.hostile" in center
 assert "zg_guard_last_evidence()" in center
 
 # The probes must not be able to kill a launch: no exit/abort in the guard.
-for name in ["ZGGuard.c", "ZGProbe.c", "ZGEvidence.c", "ZGUtil.c", "ZGTamper.c", "ZGGate.c"]:
+for name in ["ZGGuard.c", "ZGProbe.c", "ZGEvidence.c", "ZGUtil.c", "ZGTamper.c",
+             "ZGGate.c", "ZGCrypto.c", "ZGLicense.c", "ZGVM.c"]:
     text = (guard_dir / name).read_text()
     for forbidden in ["exit(", "abort(", "assert(", "__builtin_trap", "kill("]:
         assert forbidden not in text, (name, forbidden)
@@ -115,3 +119,18 @@ assert "zg_embed_text_hash.py" in workflow and "check_sealed_endpoints.py" in wo
 # Balanced braces in the pbxproj is the cheapest parse proxy available offline.
 assert project.count("{") == project.count("}"), "unbalanced pbxproj braces"
 print("PASS: protection layer is wired, registered and free of stubs")
+
+# The licence decision must be C + bytecode, not a Swift method. The program
+# image ships as a bundle resource, so a build that forgets it is caught here
+# rather than shipping a binary whose premium gate denies everybody.
+assert project.count("/* Aurora.zvm in Resources */") == 1
+assert (guard_dir / "Aurora.zvm").is_file()
+assert (guard_dir / "zgvm_map.h").is_file()
+assembly = (root / "tools/zaka-vm/programs/entitlement.zvm").read_text()
+assert "host #0" in assembly and "cmpgt" in assembly
+license = (guard_dir / "ZGLicense.c").read_text()
+assert "zg_ed25519_verify(" in license and "zg_vm_run(" in license
+bridge_gate = (root / "ThreeOneOSSix/Protection/AuroraLicenseGate.swift").read_text()
+assert "zg_gate_open_license(" in bridge_gate and "zg_gate_check_license(" in bridge_gate
+assert "AuroraLicenseGate.evaluate(" in premium
+assert "AuroraLicenseGate.hasGrant" in premium

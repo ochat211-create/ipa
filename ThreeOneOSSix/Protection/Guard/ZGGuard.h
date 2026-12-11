@@ -17,8 +17,8 @@
 #ifndef ZG_GUARD_H
 #define ZG_GUARD_H
 
-#include <stdint.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -139,6 +139,33 @@ bool zg_gate_allow(uint32_t op);
 
 /// Drops the cached decision. The next call re-runs the probes.
 void zg_gate_revoke(void);
+
+// MARK: - Licence gate
+//
+// The grant check used to be `AuroraLicenseToken.verify` in Swift. It is now
+// split: ZGCrypto.c verifies the Ed25519 signature, ZGLicense.c parses the
+// claims, and the entitlement policy runs as bytecode in ZGVM.c. This pair is
+// the only way to obtain a licence token, and the token is minted here, so a
+// caller that lies about the verdict cannot produce one.
+//
+// The verdict itself is one of:
+//   0 denied, 1 granted, 2 granted with grace (inside the offline window).
+
+/// Evaluates `jws` and, when the grant is usable, returns a token bound to it.
+/// Returns 0 when the grant is denied, malformed, or the program image failed
+/// to load — a broken asset must refuse, never fall through to allow.
+ZGToken zg_gate_open_license(const char *jws,
+                             const char *device_key_hash,
+                             const char *build,
+                             const char *nonce,
+                             int64_t now_unix);
+
+/// Re-derives the licence token and compares it in constant time.
+bool zg_gate_check_license(ZGToken token);
+
+/// Last verdict produced by `zg_gate_open_license`, without re-running the
+/// checks: 0 denied, 1 granted, 2 grace. Read-only, for UI and logging.
+int32_t zg_gate_license_verdict(void);
 
 // MARK: - Sealed runtime strings
 //

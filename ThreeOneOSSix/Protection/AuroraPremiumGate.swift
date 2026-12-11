@@ -55,9 +55,18 @@ actor AuroraPremiumGate {
                 let minimum_version: String?
             }
             let response = try JSONDecoder().decode(Response.self, from: data)
-            try AuroraLicenseToken.verify(response.token, deviceKeyHash: keyHash,
-                                          build: AuroraProtectionCenter.buildDigest,
-                                          nonce: nonce)
+            // The grant is checked in C: Ed25519 against the pinned trust key,
+            // then the entitlement policy running as VM bytecode. The verdict
+            // comes back with a token only the guard can mint, so patching this
+            // method to skip the call removes the lease but cannot fabricate one.
+            let verdict = AuroraLicenseGate.evaluate(response.token,
+                                                     deviceKeyHash: keyHash,
+                                                     build: AuroraProtectionCenter.buildDigest,
+                                                     nonce: nonce)
+            // 1 granted, 2 granted with grace inside the offline window, 0 denied.
+            guard verdict > 0 else {
+                throw AuroraClientError("INVALID_LICENSE_TOKEN")
+            }
             let claims = try JSONDecoder().decode(AuroraLicenseToken.Claims.self,
                                                  from: decodedPayload(response.token))
             lease = Lease(expiresAt: Date(timeIntervalSince1970: TimeInterval(claims.exp)), nonce: nonce)
@@ -102,7 +111,10 @@ actor AuroraPremiumGate {
                 step = (verified && AuroraProtectionCenter.verdict != .compromised)
                     ? .lease : .refuse("BINARY_MODIFIED")
             case .lease:
-                step = lease == nil ? .refuse("NO_LEASE") : .expiry
+                // A lease is not enough on its own: the C gate must still hold a
+                // token minted when the grant was evaluated.
+                step = (lease == nil || !AuroraLicenseGate.hasGrant)
+                    ? .refuse("NO_LEASE") : .expiry
             case .expiry:
                 step = lease!.expiresAt > Date() ? .allow : .refuse("LEASE_EXPIRED")
             case .allow:

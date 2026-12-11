@@ -19,6 +19,7 @@
 // no early returns, no readable `if (a && b)` ladder, so a decompiler does not
 // hand back the policy on one screen.
 #include "ZGInternal.h"
+#include "ZGLicense.h"
 
 #include <pthread.h>
 #include <stdlib.h>
@@ -269,15 +270,18 @@ bool zg_gate_check(uint32_t op, ZGToken token) {
 
     uint64_t first = expected ^ token;
     uint64_t second = previous ^ token;
-    // Constant time: fold both candidates and test once, so the compare does not
-    // tell the caller which window it was close to.
-    uint8_t difference = 0;
+
+    // Constant time over both candidates: accumulate each difference fully, then
+    // test once. The previous version folded the two candidates with AND, which
+    // accepted a token that differed from both in the *same* byte with disjoint
+    // bits (expected ^ 1 passed). Accumulating separately is the fix.
+    uint8_t differenceFirst = 0;
+    uint8_t differenceSecond = 0;
     for (size_t index = 0; index < 8; index++) {
-        uint8_t byte = (uint8_t)((first >> (index * 8)) & 0xff);
-        uint8_t other = (uint8_t)((second >> (index * 8)) & 0xff);
-        difference |= (uint8_t)(byte & other);
+        differenceFirst |= (uint8_t)((first >> (index * 8)) & 0xff);
+        differenceSecond |= (uint8_t)((second >> (index * 8)) & 0xff);
     }
-    return difference == 0;
+    return differenceFirst == 0 || differenceSecond == 0;
 }
 
 bool zg_gate_allow(uint32_t op) {
@@ -290,4 +294,46 @@ void zg_gate_revoke(void) {
     gDecisionValid = false;
     gTextCheckedAtMs = 0;
     pthread_mutex_unlock(&gGateLock);
+}
+
+
+// MARK: - Licence gate
+//
+// The verdict comes from ZGLicense.c, which runs the entitlement program. All
+// this adds is the token: a caller that patches its own check to `return true`
+// still cannot produce a value that verifies here, so call sites that hold a
+// token keep behaving as built.
+
+static int32_t gLicenseVerdict = ZGLicenseDenied;
+static pthread_mutex_t gLicenseLock = PTHREAD_MUTEX_INITIALIZER;
+
+ZGToken zg_gate_open_license(const char *jws,
+                             const char *device_key_hash,
+                             const char *build,
+                             const char *nonce,
+                             int64_t now_unix) {
+    if (!jws || !device_key_hash || !build || !nonce) return 0;
+    // Instrumented process: no paid grant is minted while the guard has fired.
+    if (!zg_gate_current()) return 0;
+
+    int32_t verdict = zg_license_evaluate(jws, device_key_hash, build, nonce, now_unix);
+
+    pthread_mutex_lock(&gLicenseLock);
+    gLicenseVerdict = verdict;
+    pthread_mutex_unlock(&gLicenseLock);
+
+    if (verdict != ZGLicenseGranted && verdict != ZGLicenseGrace) return 0;
+    return zg_gate_token(ZGGateOpLicense, zg_gate_window());
+}
+
+bool zg_gate_check_license(ZGToken token) {
+    if (token == 0) return false;
+    return zg_gate_check(ZGGateOpLicense, token);
+}
+
+int32_t zg_gate_license_verdict(void) {
+    pthread_mutex_lock(&gLicenseLock);
+    int32_t verdict = gLicenseVerdict;
+    pthread_mutex_unlock(&gLicenseLock);
+    return verdict;
 }

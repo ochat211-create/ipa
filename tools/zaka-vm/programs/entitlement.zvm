@@ -1,0 +1,116 @@
+; entitlement.zvm — the paid-feature entitlement policy, in VM assembly.
+;
+; This is the program that used to be `AuroraLicenseToken.verify` in Swift, plus
+; the parts that were never written down anywhere: the clock-skew allowance, the
+; offline grace window, and which tier strings are actually accepted.
+;
+; Contract with ZGLicense.c (that side is authoritative for the numbers):
+;
+;   host #0            r0 = 1 when the Ed25519 signature over header.payload
+;                      verified against the baked-in trust key
+;   host #1            compare claim r2 against the sealed constant at r3
+;   host #2            compare claim r2 against the runtime value in slot r3
+;                        r2: 0 iss  1 aud  2 sub  3 build  4 nonce  5 tier
+;                        r3: 0 device key hash  1 build digest  2 nonce
+;   host #3            r0 = current unix time
+;   host #4            r0 = integer claim r2   (6 iat, 7 exp)
+;
+; Return value in r0:
+;   0  deny
+;   1  grant
+;   2  grant with grace (expired inside the offline window)
+;
+; Everything below is policy. Nothing here is a placeholder: change the 120 and
+; the 1209600 and the shipped behaviour changes on the next build.
+
+.entry check
+
+data ISS         "aurora-manager"
+data AUD         "com.aurora.ios"
+data TIER_PRO    "pro"
+data TIER_PREMIUM "premium"
+data TIER_LIFETIME "lifetime"
+data TIER_TRIAL  "trial"
+
+check:
+  ; 1. the signature is the only thing that makes the claims worth reading
+  host #0
+  jz   r0, deny
+
+  ; 2. issuer: a grant minted by anything other than our manager is not ours
+  movi r2, #0                 ; FIELD_ISS
+  ldc  r3, ISS
+  host #1
+  jz   r0, deny
+
+  ; 3. audience: a grant for another app is not a grant for this one
+  movi r2, #1                 ; FIELD_AUD
+  ldc  r3, AUD
+  host #1
+  jz   r0, deny
+
+  ; 4. device binding: the grant names the device key hash it was issued to
+  movi r2, #2                 ; FIELD_SUB
+  movi r3, #0                 ; SLOT_DEVICE_KEY_HASH
+  host #2
+  jz   r0, deny
+
+  ; 5. build binding: a grant for 3.2.10 does not unlock 3.2.11
+  movi r2, #3                 ; FIELD_BUILD
+  movi r3, #1                 ; SLOT_BUILD
+  host #2
+  jz   r0, deny
+
+  ; 6. nonce binding: single use, echoed from this session's challenge
+  movi r2, #4                 ; FIELD_NONCE
+  movi r3, #2                 ; SLOT_NONCE
+  host #2
+  jz   r0, deny
+
+  ; 7. clock skew: 120 seconds of tolerance for a wrong device clock, and no
+  ;    more. A token from the future is a replay attempt, not a slow phone.
+  host #3
+  mov  r4, r0                 ; r4 = now
+  movi r5, #120
+  add  r4, r4, r5             ; r4 = now + 120
+  movi r2, #6                 ; FIELD_IAT
+  host #4                     ; r0 = iat
+  mov  r5, r0
+  cmplt r6, r4, r5            ; now + 120 < iat
+  jnz  r6, deny
+
+  ; 8. tier is deliberately *not* part of this decision. The Swift path decodes
+  ;    it but no caller uses it, and the server owns the vocabulary: a client
+  ;    whitelist that drifts out of sync locks paying users out. If you later
+  ;    start selling tiers that differ in what they unlock, add the comparison
+  ;    here (constants TIER_* are already sealed in the pool, host #1 compares)
+  ;    and rebuild — that is a policy change, so it belongs in this file.
+
+tier_ok:
+  ; 9. expiry, with a 14 day offline window (1209600 s). Inside the window the
+  ;    answer is "grace": paid features keep working, the UI is told to refresh.
+  host #3
+  mov  r4, r0                 ; r4 = now
+  movi r2, #7                 ; FIELD_EXP
+  host #4
+  mov  r5, r0                 ; r5 = exp
+  cmpgt r6, r5, r4            ; exp > now
+  jnz  r6, grant
+
+  movi r7, #1209600
+  sub  r8, r4, r7             ; r8 = now - grace
+  cmpgt r6, r5, r8            ; exp > now - grace
+  jnz  r6, grace
+  jmp  deny
+
+grant:
+  movi r0, #1
+  halt
+
+grace:
+  movi r0, #2
+  halt
+
+deny:
+  movi r0, #0
+  halt

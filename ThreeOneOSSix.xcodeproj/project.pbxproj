@@ -237,6 +237,11 @@
 		C32BF766E5AD409A89D18DDB /* AuroraLicenseTrust.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56252680D5EA489DB4164E46; };
 		596764495DFB48479228AFD6 /* AuroraLicenseReceipt.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9F55040CE344D169120E80A; };
 		BE6F48EACFF64865ACBB5A02 /* AuroraLicenseReceipt.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9F55040CE344D169120E80A; };
+		3107G140 /* ZGCrypto.c in Sources */ = {isa = PBXBuildFile; fileRef = 3107G130; };
+		3107G141 /* ZGLicense.c in Sources */ = {isa = PBXBuildFile; fileRef = 3107G132; };
+		3107G142 /* ZGVM.c in Sources */ = {isa = PBXBuildFile; fileRef = 3107G134; };
+		3107G143 /* Aurora.zvm in Resources */ = {isa = PBXBuildFile; fileRef = 3107G137; };
+		3106Z1F1 /* AuroraLicenseGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106Z1F0; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -506,6 +511,15 @@
 		6516B446B33F41CE995B99AE /* AuroraRemotePolicyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuroraRemotePolicyStore.swift; sourceTree = "<group>"; };
 		56252680D5EA489DB4164E46 /* AuroraLicenseTrust.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuroraLicenseTrust.swift; sourceTree = "<group>"; };
 		C9F55040CE344D169120E80A /* AuroraLicenseReceipt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuroraLicenseReceipt.swift; sourceTree = "<group>"; };
+		3107G130 /* ZGCrypto.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ZGCrypto.c; sourceTree = "<group>"; };
+		3107G131 /* ZGCrypto.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZGCrypto.h; sourceTree = "<group>"; };
+		3107G132 /* ZGLicense.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ZGLicense.c; sourceTree = "<group>"; };
+		3107G133 /* ZGLicense.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZGLicense.h; sourceTree = "<group>"; };
+		3107G134 /* ZGVM.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ZGVM.c; sourceTree = "<group>"; };
+		3107G135 /* ZGVM.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZGVM.h; sourceTree = "<group>"; };
+		3107G136 /* zgvm_map.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = zgvm_map.h; sourceTree = "<group>"; };
+		3107G137 /* Aurora.zvm */ = {isa = PBXFileReference; lastKnownFileType = file; path = Aurora.zvm; sourceTree = "<group>"; };
+		3106Z1F0 /* AuroraLicenseGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuroraLicenseGate.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -785,6 +799,14 @@
 				3107G101 /* ZGUtil.c */,
 				3107G107 /* ZGTamper.c */,
 				3107G108 /* ZGGate.c */,
+				3107G130 /* ZGCrypto.c */,
+				3107G131 /* ZGCrypto.h */,
+				3107G132 /* ZGLicense.c */,
+				3107G133 /* ZGLicense.h */,
+				3107G134 /* ZGVM.c */,
+				3107G135 /* ZGVM.h */,
+				3107G136 /* zgvm_map.h */,
+				3107G137 /* Aurora.zvm */,
 			);
 			path = Guard;
 			sourceTree = "<group>";
@@ -794,6 +816,7 @@
 			children = (
 				3106Z10B /* ProtectionConfig.h */,
 				3106Z10C /* AuroraProtection.h */,
+				3106Z1F0 /* AuroraLicenseGate.swift */,
 				3106Z101 /* AuroraProtection.m */,
 				3106Z102 /* AuroraProtectionCenter.swift */,
 				3106Z103 /* AuroraAssetIntegrity.swift */,
@@ -939,7 +962,9 @@
 				3105A228,
 				3105A255,
 				3106Z1B1,
-			);
+			
+
+				3107G143,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		D22515EC71A74F6092C05963 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
@@ -1147,7 +1172,8 @@
 				3105D24C,
 				3105D24D,
 				3105D24E,
-			);
+			
+				3107G140, 3107G141, 3107G142, 3106Z1F1,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		1C7B339068F74C9C8B3D5DB0 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BE6F48EACFF64865ACBB5A02, C32BF766E5AD409A89D18DDB, 46991E187F5741FEB748D600, 2C5ACB955FF04757A2CF13E0, F87A811829254C8CA5793654, 6C1A07CC2FD244FEAEBA2D93, B3367443FE7E48DF8B3E0A8E, 78FC0D5B895D43D09F1D7877, E413EDCD97AD42898A8F88FA, 60771A54124746F495A300BA, ); runOnlyForDeploymentPostprocessing = 0; };

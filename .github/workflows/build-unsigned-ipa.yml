@@ -50,6 +50,12 @@ jobs:
       - name: AURORA checks
         run: bash Tests/run_aurora_tests.sh
 
+      # The entitlement policy runs as VM bytecode, so its behaviour is a test,
+      # not a claim: the harness compiles the real C sources and signs grants
+      # with a scratch key. Runs on the runner's clang, no simulator needed.
+      - name: Entitlement VM policy
+        run: python3 Tests/check_vm_license.py
+
       - name: Build
         run: |
           /usr/libexec/PlistBuddy -c "Add :AuroraSourceRevision string $GITHUB_SHA" ThreeOneOSSix/Info.plist
@@ -93,6 +99,7 @@ jobs:
           test "$BUNDLE_ID" = "com.aurora.ios"
           test "$EXECUTABLE" = "Aurora"
           python3 scripts/check_sealed_endpoints.py "$APP/Aurora"
+          python3 Tests/check_vm_asset.py "$APP"
           python3 Tests/check_vpn_package.py "$APP"
           python3 Tests/check_release_symbols.py "$APP"
           python3 Tests/check_release_security.py "$APP"

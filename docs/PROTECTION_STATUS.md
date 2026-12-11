@@ -9,7 +9,7 @@ dan verifier server yang memeriksa bukti Apple, bukan keputusan Boolean daripada
 
 | # | Kawalan diminta | Status sebenar |
 |---|---|---|
-| 1 | VM obfuscation | Polisi verdict dijalankan sebagai bytecode `AuroraVerdictVM`; bukan VM seluruh binary. |
+| 1 | VM obfuscation | Polisi lesen/entitlement berjalan sebagai bytecode sebenar dalam `Protection/Guard/Aurora.zvm` (interpreter C `ZGVM.c`, opcode dipermutasi ikut seed, bytecode + const pool disegel dua kunci berasingan). `AuroraVerdictVM` yang lama kekal untuk polisi verdict Swift; bukan VM seluruh binary. |
 | 2 | Control-flow flattening | `authorize()` ialah state machine; `-fla` untuk C/ObjC melalui toolchain. |
 | 3 | Opaque predicates | Helper runtime `AuroraBuildDiversification.opaqueTrue()`. |
 | 4 | Instruction substitution | Skrip toolchain disediakan. |
@@ -28,6 +28,7 @@ dan verifier server yang memeriksa bukti Apple, bukan keputusan Boolean daripada
 | 17 | Signed asset manifest | Sedia ada; runtime melaporkan keputusan `AuroraEmbeddedResources`. |
 | 18 | Bundled asset encryption | AES-256-GCM melalui `--seal-assets`; opt-in. |
 | 19 | Anti-debugging | Probe `P_TRACED` pasif; tidak menamatkan app. |
+| 20 | Pengesahan lesen | Ed25519 + SHA-512 dalam C (`ZGCrypto.c`), bukan `Curve25519.Signing` Swift. JWS diperiksa dalam `ZGLicense.c`, keputusan dibuat oleh bytecode. Tetingkap grace 14 hari untuk luar talian. |
 | 20 | Hook detection | Imbasan imej luar bundle (Substrate, Frida, Substitute, libhooker, ElleKit). |
 | 21 | Jailbreak detection | Probe laluan + `JailbreakDetector`; verdict sahaja. |
 | 22 | Debug entitlements | `harden_ipa.sh` membuang `get-task-allow` selepas tandatangan. |
