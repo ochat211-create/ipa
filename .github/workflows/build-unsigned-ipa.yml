@@ -59,11 +59,25 @@ jobs:
       - name: Build
         run: |
           python3 scripts/plist_tool.py set ThreeOneOSSix/Info.plist AuroraSourceRevision "$GITHUB_SHA" string
+          LOG="$RUNNER_TEMP/xcodebuild.log"
+          set +e
           xcodebuild -project ThreeOneOSSix.xcodeproj -scheme Aurora \
             -configuration Release -sdk iphoneos \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee "$LOG"
+          STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$STATUS" -ne 0 ]; then
+            # Promote the compiler errors to annotations. A failed run then names
+            # the file and the reason on the summary page, instead of hiding it
+            # in a 4000-line log that needs a signed-in session to read.
+            grep -E ": error:|^error:|fatal error:" "$LOG" | head -n 12 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done || true
+            echo "Build failed with exit code $STATUS"
+            exit "$STATUS"
+          fi
 
       - name: Package unsigned IPA
         run: |

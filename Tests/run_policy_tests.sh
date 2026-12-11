@@ -88,11 +88,12 @@ fi
 bash "$ROOT/Tests/run_sandbox_static_tests.sh"
 
 # The harness above is plain shell + python and runs anywhere; this last stage
-# compiles Swift, so it needs the Apple toolchain. Skip it explicitly instead of
-# dying with "swiftc: command not found" on a Linux box, which would hide the
-# fact that every gate above already passed.
-if ! command -v swiftc >/dev/null 2>&1; then
-  echo "SKIP: swiftc not found; Swift policy harness needs Xcode (static gates above passed)" >&2
+# compiles Swift, so it needs the Apple toolchain. `command -v swiftc` is not
+# the test: ubuntu-latest ships Swift for Linux, so it answers yes there and the
+# compile below dies on `import Darwin`. The shared probe asks the compiler.
+source "$ROOT/Tests/lib/swift_toolchain.sh"
+if ! aurora_swift_apple_toolchain_available; then
+  echo "SKIP: Swift policy harness needs Xcode ($AURORA_SWIFT_SKIP_REASON); static gates above passed" >&2
   exit 0
 fi
 

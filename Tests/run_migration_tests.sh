@@ -11,6 +11,12 @@ trap 'rm -rf "$TMP"' EXIT
 HARNESS="$TMP/main.swift"
 cp "$ROOT/Tests/verify_migration_main.swift.txt" "$HARNESS"
 
+source "$ROOT/Tests/lib/swift_toolchain.sh"
+if ! aurora_swift_apple_toolchain_available; then
+  echo "SKIP: migration harness needs Xcode ($AURORA_SWIFT_SKIP_REASON)" >&2
+  exit 0
+fi
+
 swiftc -O \
   "$ROOT/ThreeOneOSSix/helpers/MigrationModels.swift" \
   "$ROOT/ThreeOneOSSix/helpers/MigrationTreeScanner.swift" \
