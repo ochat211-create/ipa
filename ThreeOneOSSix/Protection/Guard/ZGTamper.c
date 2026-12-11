@@ -37,7 +37,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <mach/vm_map.h>
 #include <mach/vm_region.h>
 #include <mach/vm_prot.h>
 #endif
@@ -265,6 +265,12 @@ ZGSignal zg_probe_self_image(uint8_t *count) {
 }
 
 // MARK: - Writable executable pages
+//
+// The map is walked with vm_region_64, not mach_vm_region. <mach/mach_vm.h> is
+// a macOS-only header: the iOS SDK ships it as a stub whose entire body is
+// "#error mach_vm.h unsupported", so including it fails the build on the first
+// line. vm_region_64 is the same walk in its iOS-safe form, declared in
+// <mach/vm_map.h>, which every iOS SDK has.
 
 ZGSignal zg_probe_rwx(uint8_t *count) {
     if (count) *count = 0;
@@ -275,46 +281,47 @@ ZGSignal zg_probe_rwx(uint8_t *count) {
     // __TEXT means the page table was edited after launch, which is what a
     // patcher does instead of writing through a mapped file.
     uintptr_t textStart = 0, textEnd = 0;
-    if (zg_segment_range("__TEXT", &textStart, &textEnd)) {
-        mach_vm_address_t probe = (mach_vm_address_t)textStart;
-        mach_vm_size_t probeSize = 0;
-        vm_region_basic_info_data_64_t info;
-        mach_msg_type_number_t infoCount = VM_REGION_BASIC_INFO_COUNT_64;
-        mach_port_t object = MACH_PORT_NULL;
-        if (mach_vm_region(mach_task_self(), &probe, &probeSize, VM_REGION_BASIC_INFO_64,
-                           (vm_region_info_t)&info, &infoCount, &object) == KERN_SUCCESS) {
-            if ((info.protection & VM_PROT_WRITE) != 0) hits++;
-        }
-        if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
-    }
+    bool haveText = zg_segment_range("__TEXT", &textStart, &textEnd);
+    bool textChecked = false;
 
-    mach_vm_address_t address = 0;
+    vm_address_t address = 0;
     for (uint32_t iteration = 0; iteration < 20000; iteration++) {
-        mach_vm_size_t size = 0;
+        vm_size_t size = 0;
         vm_region_basic_info_data_64_t info;
         mach_msg_type_number_t infoCount = VM_REGION_BASIC_INFO_COUNT_64;
         mach_port_t object = MACH_PORT_NULL;
         memset(&info, 0, sizeof(info));
 
-        kern_return_t result = mach_vm_region(mach_task_self(), &address, &size,
-                                              VM_REGION_BASIC_INFO_64,
-                                              (vm_region_info_t)&info, &infoCount, &object);
-        if (result != KERN_SUCCESS || size == 0) break;
+        kern_return_t result = vm_region_64(mach_task_self(), &address, &size,
+                                           VM_REGION_BASIC_INFO_64,
+                                           (vm_region_info_t)&info, &infoCount, &object);
+        if (result != KERN_SUCCESS || size == 0) {
+            if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
+            break;
+        }
 
-        mach_vm_address_t regionStart = address;
-        address = regionStart + size;
+        uintptr_t regionStart = (uintptr_t)address;
+        uintptr_t regionEnd = regionStart + (uintptr_t)size;
+        address = (vm_address_t)regionEnd;
 
         if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
 
         vm_prot_t protection = info.protection;
-        bool executable = (protection & VM_PROT_EXECUTE) != 0;
         bool writable = (protection & VM_PROT_WRITE) != 0;
+
+        if (haveText && !textChecked && textStart >= regionStart && textStart < regionEnd) {
+            textChecked = true;
+            if (writable) hits++;
+            continue;
+        }
+
+        bool executable = (protection & VM_PROT_EXECUTE) != 0;
         if (!executable || !writable) continue;
 
-        // Small RWX mappings are not unusual: a single JIT page, a Rosetta
-        // stub, a language runtime's code buffer. The threshold keeps those out
-        // and leaves the large anonymous executable arena a hook engine allocates.
-        if (size < (mach_vm_size_t)(64 * 1024)) continue;
+        // Small RWX mappings are not unusual: a single JIT page, a language
+        // runtime's code buffer. The threshold keeps those out and leaves the
+        // large anonymous executable arena a hook engine allocates.
+        if (size < (vm_size_t)(64 * 1024)) continue;
         hits++;
     }
 

@@ -56,6 +56,12 @@ jobs:
       - name: Entitlement VM policy
         run: python3 Tests/check_vm_license.py
 
+      # Headers that exist on macOS but not on iOS (mach/mach_vm.h, sys/proc.h)
+      # only fail here, on the Apple SDK. Checking the names first turns a four
+      # minute xcodebuild into a one second answer that names the file.
+      - name: iOS SDK surface
+        run: python3 Tests/check_ios_sdk_surface.py
+
       - name: Build
         run: |
           python3 scripts/plist_tool.py set ThreeOneOSSix/Info.plist AuroraSourceRevision "$GITHUB_SHA" string
@@ -143,3 +149,4 @@ jobs:
           bash Tests/run_policy_tests.sh
           python3 Tests/check_protection.py
           python3 Tests/check_aurora_project.py
+          python3 Tests/check_ios_sdk_surface.py
