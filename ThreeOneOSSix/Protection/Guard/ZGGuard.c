@@ -1,7 +1,7 @@
 // language: C, file: ZGGuard.c, target: iOS 16+, arm64
 //
 // Orchestration: install, probe, snapshot, watchdog. Nothing here interprets the
-// signals — that is the Swift verdict's job, which keeps the policy in one place
+// signals â that is the Swift verdict's job, which keeps the policy in one place
 // and this file honest about being observation only.
 //
 // Two design rules, both of which exist because the alternative breaks a
@@ -17,7 +17,16 @@
 #include <unistd.h>
 
 #if defined(__APPLE__)
-#include <sys/ptrace.h>
+#include <sys/types.h>
+
+// The iPhoneOS SDK does not ship <sys/ptrace.h>; that header exists in the
+// macOS SDK only. Both the function and its request constant are still present
+// at runtime on iOS, so they are declared here instead of included. The guard
+// keeps this a no-op on a macOS SDK where the real header would be available.
+#ifndef PT_DENY_ATTACH
+#define PT_DENY_ATTACH 31
+#endif
+extern int ptrace(int request, pid_t pid, caddr_t addr, int data);
 #endif
 
 // MARK: - State
