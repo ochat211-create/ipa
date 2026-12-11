@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if !defined(__APPLE__)
+#if defined(ZG_LICENSE_TEST_KEY) || !defined(__APPLE__)
 // Tests load the asset from disk; the shipping build never takes this path.
 #define ZG_LICENSE_TEST_PATH_ENV "ZG_ZVM_PATH"
 #endif
@@ -317,7 +317,7 @@ bool zg_license_install(void) {
     zg_vm_set_hosts(kZGLicenseHosts, (int)(sizeof(kZGLicenseHosts) / sizeof(kZGLicenseHosts[0])));
 
     bool loaded = false;
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !defined(ZG_LICENSE_TEST_KEY)
     loaded = zg_vm_load_bundle("Aurora");
 #else
     const char *path = getenv(ZG_LICENSE_TEST_PATH_ENV);
