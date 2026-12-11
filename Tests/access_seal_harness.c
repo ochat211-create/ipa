@@ -12,10 +12,44 @@
 #include <time.h>
 
 #include "ZGGuard.h"
+#include "ZGInternal.h"
+#include "ZGLicense.h"
 
-// ZGGuard.c owns this in the app. The harness needs a stable value and nothing
-// else; the seal never leaves this process.
+// The units this suite deliberately does not link — ZGGuard.c (probes),
+// ZGProbe.c and ZGLicense.c (entitlement) — are declared here in one place.
+// `ZG_ACCESS_HARNESS` means "the guard's verdict about this machine is out of
+// scope"; the seal is all that is under test.
+//
+// This used to be implicit: the sources list left these undefined and GNU ld
+// dropped the unreferenced zg_gate_* functions under --gc-sections, so the link
+// looked clean. ld64 keeps exported globals, so the same sources failed to link
+// on macOS. Naming the stubs removes the dependence on linker behaviour and
+// makes both hosts link the identical object set.
 uint32_t zg_guard_seed(void) { return 0x5eed1234u; }
+
+ZGSignal zg_guard_quick_probe(void) { return 0; }
+ZGSignal zg_guard_signals(void) { return 0; }
+bool zg_guard_hostile(void) { return false; }
+ZGSignal zg_probe_self_image(uint8_t *count) {
+    if (count) *count = 0;
+    return 0;
+}
+// -1 is "this build carries no __TEXT baseline", which the gate treats as
+// silence rather than as a modified binary.
+int zg_text_state(void) { return -1; }
+
+int32_t zg_license_evaluate(const char *jws,
+                            const char *device_key_hash,
+                            const char *build,
+                            const char *nonce,
+                            int64_t now_unix) {
+    (void)jws;
+    (void)device_key_hash;
+    (void)build;
+    (void)nonce;
+    (void)now_unix;
+    return ZGLicenseDenied;
+}
 
 static int failures = 0;
 

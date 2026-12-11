@@ -75,6 +75,12 @@ jobs:
       - name: Session access seal
         run: python3 Tests/check_access_seal.py
 
+      # Host-specific helper flags (GNU-only linker options, name-only compiler
+      # probes). Three red builds came from these; a Linux-only answer is a lie
+      # about a job that runs on macOS, so this one is checked on both hosts.
+      - name: Toolchain portability
+        run: python3 Tests/check_toolchain_portability.py
+
       - name: Build
         run: |
           python3 scripts/plist_tool.py set ThreeOneOSSix/Info.plist AuroraSourceRevision "$GITHUB_SHA" string
@@ -164,4 +170,5 @@ jobs:
           python3 Tests/check_aurora_project.py
           python3 Tests/check_ios_sdk_surface.py
           python3 Tests/check_access_seal.py
+          python3 Tests/check_toolchain_portability.py
           python3 Tests/check_injection_order.py

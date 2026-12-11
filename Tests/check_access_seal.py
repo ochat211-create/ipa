@@ -50,8 +50,11 @@ def build(workdir):
         "-Wno-unused-function", "-Werror=implicit-function-declaration",
         "-DZG_ACCESS_HARNESS=1",
         f"-I{GUARD}",
-        "-ffunction-sections", "-fdata-sections",
-    ] + SOURCES + ["-Wl,--gc-sections", "-o", binary]
+    ]
+    # No --gc-sections / -dead_strip: those differ between GNU ld and ld64, and
+    # gc-sections used to mask a missing symbol by dropping the unreferenced
+    # function that referenced it. Both hosts now link the same object set.
+    command += SOURCES + ["-o", binary]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         print(result.stdout)
