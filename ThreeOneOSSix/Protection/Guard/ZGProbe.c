@@ -17,10 +17,10 @@
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
+#include <mach/exception_types.h>
 #include <mach/thread_info.h>
+#include <mach/thread_status.h>
 #include <mach-o/dyld.h>
-#include <sys/proc.h>
-#include <sys/sysctl.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CFNetwork/CFNetwork.h>
 #endif
@@ -29,12 +29,39 @@
 
 ZGSignal zg_probe_debugger(void) {
 #if defined(__APPLE__)
-    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
-    struct kinfo_proc info;
-    memset(&info, 0, sizeof(info));
-    size_t size = sizeof(info);
-    if (sysctl(mib, 4, &info, &size, NULL, 0) != 0) return ZGSignalNone;
-    return (info.kp_proc.p_flag & P_TRACED) != 0 ? ZGSignalDebugger : ZGSignalNone;
+    // The classic P_TRACED check lives in <sys/proc.h> and `struct kinfo_proc`,
+    // neither of which the iPhoneOS SDK exposes. A debugger has to install a
+    // breakpoint exception port on the task it attaches to, so an owned port is
+    // the same signal P_TRACED carries, obtained through headers that do exist
+    // on both SDKs.
+    exception_mask_t masks[EXC_TYPES_COUNT];
+    mach_port_t ports[EXC_TYPES_COUNT];
+    exception_behavior_t behaviors[EXC_TYPES_COUNT];
+    thread_state_flavor_t flavors[EXC_TYPES_COUNT];
+    mach_msg_type_number_t received = 0;
+
+    memset(masks, 0, sizeof(masks));
+    memset(ports, 0, sizeof(ports));
+    memset(behaviors, 0, sizeof(behaviors));
+    memset(flavors, 0, sizeof(flavors));
+
+    kern_return_t result = task_get_exception_ports(mach_task_self(), EXC_MASK_BREAKPOINT,
+                                                    masks, &received, ports,
+                                                    behaviors, flavors);
+    if (result != KERN_SUCCESS) return ZGSignalNone;
+
+    bool attached = false;
+    for (mach_msg_type_number_t index = 0; index < received; index++) {
+        if (ports[index] != MACH_PORT_NULL) { attached = true; break; }
+    }
+
+    // Every returned port is a send right handed to us. The watchdog calls this
+    // every few seconds, so a missing deallocate would leak a port name per tick.
+    for (mach_msg_type_number_t index = 0; index < received; index++) {
+        if (ports[index] != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), ports[index]);
+    }
+
+    return attached ? ZGSignalDebugger : ZGSignalNone;
 #else
     return ZGSignalNone;
 #endif
