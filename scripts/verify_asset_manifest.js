@@ -1,0 +1,12 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const root = path.resolve(__dirname, '..');
+const trust = JSON.parse(fs.readFileSync(path.join(root, 'Config/license-public-key.json')));
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'Config/asset-manifest.json')));
+if (manifest.key_id !== trust.key_id || !crypto.verify(null, Buffer.from('AURORA-ASSETS-V1\n' + manifest.payload), trust.spki_pem, Buffer.from(manifest.signature, 'base64'))) throw new Error('Asset manifest signature rejected');
+const payload = JSON.parse(manifest.payload);
+if (payload.version !== 1) throw new Error('Unsupported asset manifest version');
+if (require.main === module) console.log('PASS: Ed25519 asset manifest signature');
+module.exports = payload;

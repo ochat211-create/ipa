@@ -1,0 +1,6 @@
+{
+  "algorithm": "Ed25519",
+  "key_id": "fa57f8dfe23aa801",
+  "raw_base64url": "T6aetm5uawdobm5Tg__WsEDJ6QDQC32S6w285Dtd2S4",
+  "spki_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAT6aetm5uawdobm5Tg//WsEDJ6QDQC32S6w285Dtd2S4=\n-----END PUBLIC KEY-----\n"
+}

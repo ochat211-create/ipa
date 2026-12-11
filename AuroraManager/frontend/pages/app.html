@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en" class="dark geist_a8fa0c1a-module__MXp6vq__variable geist_mono_d6617093-module__z61v7q__variable">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AURORA IOS Manager</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/css/fonts.css">
+  <link rel="stylesheet" href="/css/theme-base.css">
+  <link rel="stylesheet" href="/css/aurora-manager.css">
+</head>
+<body class="font-sans antialiased">
+  <div id="app-boot" class="min-h-screen flex items-center justify-center bg-background">
+    <div class="flex flex-col items-center gap-4">
+      <img src="/assets/aurora-logo.svg" alt="AURORA IOS" class="h-10 w-auto">
+      <span class="am-spinner"></span>
+    </div>
+  </div>
+
+  <div id="app-shell" class="am-shell" style="display:none">
+    <div id="sidebar-backdrop" class="am-sidebar-backdrop"></div>
+    <aside id="sidebar" class="am-sidebar">
+      <div class="am-sidebar-header">
+        <a href="/dashboard" class="am-brand-wrap" data-nav="/dashboard">
+          <img src="/assets/aurora-logo.svg" alt="AURORA IOS" class="am-brand-img" style="height:32px">
+          <span class="am-brand-sub">MGR</span>
+        </a>
+        <button id="sidebar-close" class="am-btn am-btn-ghost am-btn-sm am-mobile-menu-btn" aria-label="Close menu">✕</button>
+      </div>
+      <nav id="sidebar-nav" class="am-sidebar-nav"></nav>
+      <div id="sidebar-footer" class="am-sidebar-footer"></div>
+    </aside>
+
+    <div class="am-main">
+      <header class="am-topbar">
+        <div class="am-topbar-left">
+          <button id="sidebar-open" class="am-btn am-btn-secondary am-btn-sm am-mobile-menu-btn" aria-label="Open menu">☰</button>
+          <h1 id="page-title" class="am-topbar-title">Dashboard</h1>
+        </div>
+        <div class="am-topbar-right">
+          <div id="topbar-credit" class="am-badge"></div>
+          <select id="app-lang" class="am-select-compact" aria-label="Language"></select>
+          <button id="btn-logout" class="am-btn am-btn-secondary am-btn-sm" data-i18n="nav_logout">Logout</button>
+        </div>
+      </header>
+
+      <main id="page-root" class="am-content"></main>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="am-toast-stack" role="region" aria-live="polite"></div>
+
+  <script src="/js/i18n.js?v=2"></script>
+  <script src="/js/api.js?v=2"></script>
+  <script src="/components/ui.js?v=2"></script>
+  <script src="/js/charts.js?v=2"></script>
+  <script src="/js/pages-dashboard.js?v=2"></script>
+  <script src="/js/pages-keys.js?v=2"></script>
+  <script src="/js/pages-accounts.js?v=2"></script>
+  <script src="/js/pages-admin.js?v=2"></script>
+  <script src="/js/pages-account-settings.js?v=2"></script>
+  <script src="/js/pages-ipa.js?v=1"></script>
+  <script src="/js/app.js?v=3"></script>
+</body>
+</html>

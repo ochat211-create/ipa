@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/SagerNet/sing-box.git",
+  "tag": "v1.14.8",
+  "commit": "b5576563db0e9cd475f2140d40c269e99dab0085",
+  "go_version": "1.26.0",
+  "gomobile_version": "v0.1.12",
+  "ios_minimum": "16.0",
+  "tags": "with_gvisor,with_low_memory,with_clash_api,badlinkname,tfogo_checklinkname0"
+}

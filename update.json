@@ -1,0 +1,6 @@
+{
+  "version": "1.1",
+  "build": 45,
+  "page": "https://github.com/avatarmax121-blip/ipa-safe/actions",
+  "notes": "Signed license receipts, single-use request nonces, signed embedded asset manifests and release security checks."
+}

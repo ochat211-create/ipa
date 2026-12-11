@@ -1,0 +1,11 @@
+{
+  "name": "AURORA BYPASS",
+  "source_name": "Tubebong",
+  "source_sha256": "236fe1ce3ac170b17f94c422436a65d3830dac5c988d0e7b54a94c017a571289",
+  "configuration_sha256": "59da1b31ab766a88930927f32fc334ee8558c1e9b8293b9f4d064dca92e55c48",
+  "source_format": "BPF profile-content version 1, local profile",
+  "normalizations": [
+    "Removed unreferenced legacy block outbound: block"
+  ],
+  "core_version": "1.14.8"
+}

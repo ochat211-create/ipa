@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en" class="dark geist_a8fa0c1a-module__MXp6vq__variable geist_mono_d6617093-module__z61v7q__variable">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Login — AURORA IOS Manager</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/css/fonts.css">
+  <link rel="stylesheet" href="/css/theme-base.css">
+  <link rel="stylesheet" href="/css/aurora-manager.css">
+</head>
+<body class="font-sans antialiased">
+  <div class="min-h-screen bg-background flex flex-col">
+    <header class="border-b border-border bg-background/90 backdrop-blur">
+      <div class="container mx-auto px-4 h-16 flex items-center justify-between">
+        <a href="/" class="inline-flex items-center gap-3">
+          <img src="/assets/aurora-logo.svg" alt="AURORA IOS" class="h-9 w-auto">
+          <span class="am-brand-sub">MANAGER</span>
+        </a>
+        <select id="login-lang" class="am-select-compact" aria-label="Language"></select>
+      </div>
+    </header>
+
+    <main class="flex-1 flex items-center justify-center p-4">
+      <div class="w-full max-w-md">
+        <div id="login-maint-banner" class="am-banner am-banner-warning" style="display:none"></div>
+
+        <div class="am-card" style="padding:28px">
+          <div class="flex flex-col items-center text-center mb-6">
+            <img src="/assets/aurora-logo.svg" alt="AURORA IOS" class="h-11 w-auto mb-3">
+            <h1 class="text-xl font-bold" data-i18n="login_title">Sign in to AURORA IOS Manager</h1>
+            <p class="text-sm text-muted-foreground mt-1" data-i18n="login_subtitle">Enter your account credentials to access the control panel.</p>
+          </div>
+
+          <div id="login-error" class="am-banner am-banner-danger" style="display:none"></div>
+
+          <form id="login-form" autocomplete="on">
+            <div class="am-field-group">
+              <label class="am-label" for="username" data-i18n="username">Username</label>
+              <input id="username" name="username" type="text" class="am-input" autocomplete="username" required autofocus>
+            </div>
+
+            <div class="am-field-group">
+              <label class="am-label" for="password" data-i18n="password">Password</label>
+              <input id="password" name="password" type="password" class="am-input" autocomplete="current-password" required>
+            </div>
+
+            <div id="totp-group" class="am-field-group" style="display:none">
+              <label class="am-label" for="totp_code" data-i18n="totp_code">2FA Authenticator Code</label>
+              <input id="totp_code" name="totp_code" type="text" inputmode="numeric" maxlength="6" class="am-input font-mono" placeholder="000000">
+            </div>
+
+            <button id="login-submit" type="submit" class="am-btn am-btn-primary am-btn-lg w-full mt-2" data-i18n="sign_in">Sign In</button>
+          </form>
+        </div>
+
+        <p class="text-center text-xs text-muted-foreground mt-6" data-i18n="footer_rights">© 2026 AURORA IOS Manager. All rights reserved.</p>
+      </div>
+    </main>
+  </div>
+
+  <script src="/js/i18n.js?v=2"></script>
+  <script src="/js/api.js?v=2"></script>
+  <script src="/js/login.js?v=2"></script>
+</body>
+</html>

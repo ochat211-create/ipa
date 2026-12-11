@@ -1,0 +1,5 @@
+{
+  "key_id": "fa57f8dfe23aa801",
+  "payload": "{\"version\":1,\"files\":{\"legal/Go-LICENSE.txt\":\"911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad\",\"legal/LICENSE\":\"3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986\",\"legal/NOTICE.md\":\"decacbc72f8e2afe36f3ae150802423ed860220c67ec6a7fdc6464a33969cc80\",\"legal/sing-box-LICENSE.txt\":\"650d5e3b99a446fb38e820fa87a49562e0c79eab868fff58618ac487a58e554c\",\"patch/Assembly-CSharp-patch.bytes\":\"58413e9281f7267ddd949ab2698d6015faeaca5a8737450dd833899ac1910a03\",\"patch/localConfig.json\":\"5976a001cb412cc300aa343d36b8bb113d7c3122daf22306e69cb43677f88c29\",\"patch/manifest.json\":\"0f0f776893556e8428af00a25f8331f5939c48a81c753a8c0ec54fc2b09ee1d5\",\"vpn/config.json\":\"59da1b31ab766a88930927f32fc334ee8558c1e9b8293b9f4d064dca92e55c48\",\"vpn/manifest.json\":\"123c9c590429cb1b7e1df6deba31829cc34e8168c1b2cd5d32ea3b421441fceb\",\"vpn/profile.bpf\":\"236fe1ce3ac170b17f94c422436a65d3830dac5c988d0e7b54a94c017a571289\"}}",
+  "signature": "XrOsURq7FrVl1hoX7DZuM+xO6nHSOkxelctSjPuOpI8PJDaKfRjOhpapf9h35jnzZ5Vcy2TdXsXM6L/Pl6yCCw=="
+}

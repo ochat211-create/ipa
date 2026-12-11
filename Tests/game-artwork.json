@@ -1,0 +1,23 @@
+{
+  "freefire-global": {
+    "source_filename": "ff global.WEBP",
+    "source_sha256": "996fbea660e4ec0cb043e492eb77be1d442d962b4eb14573278c89d3e6547620",
+    "png_sha256": "f7e048c49ddc83d4c2f5a453c4898d8ec1602a62569e5c99b8d5592db85c27fc",
+    "width": 146,
+    "height": 146
+  },
+  "freefire-india": {
+    "source_filename": "ff india.WEBP",
+    "source_sha256": "323661ee110280d5e1185ef75c2abf87ef447604251d0e6eb15f685b75ad3bb8",
+    "png_sha256": "490f1d1073b3411f1a6a23b171c97c4e00d23faa1b9aa3852e57907b28ee89e9",
+    "width": 146,
+    "height": 146
+  },
+  "freefire-vn": {
+    "source_filename": "ffvn.WEBP",
+    "source_sha256": "996fbea660e4ec0cb043e492eb77be1d442d962b4eb14573278c89d3e6547620",
+    "png_sha256": "f7e048c49ddc83d4c2f5a453c4898d8ec1602a62569e5c99b8d5592db85c27fc",
+    "width": 146,
+    "height": 146
+  }
+}

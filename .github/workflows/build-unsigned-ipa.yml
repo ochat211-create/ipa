@@ -1,0 +1,103 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, aurora-redesign, aurora-vpn]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.0'
+          cache: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/cache@v4
+        with:
+          path: Vendor/Libbox.xcframework
+          key: aurora-libbox-ios-b5576563-go1.26-gvisor-v1
+
+      - name: Validate local VPN profile and build engine
+        run: bash scripts/build_aurora_libbox.sh
+
+      - name: Generate embedded binary assets
+        run: python3 scripts/build_aurora_assets.py
+
+      - name: Show Xcode and scheme
+        run: |
+          xcodebuild -version
+          xcodebuild -list -project ThreeOneOSSix.xcodeproj
+
+      - name: Policy tests
+        run: bash Tests/run_policy_tests.sh
+
+      - name: Protection wiring
+        run: python3 Tests/check_protection.py
+
+      - name: AURORA checks
+        run: bash Tests/run_aurora_tests.sh
+
+      - name: Build
+        run: |
+          /usr/libexec/PlistBuddy -c "Add :AuroraSourceRevision string $GITHUB_SHA" ThreeOneOSSix/Info.plist
+          xcodebuild -project ThreeOneOSSix.xcodeproj -scheme Aurora \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Aurora.app"
+          test -f "$APP/Aurora"
+          python3 Tests/check_vpn_package.py "$APP"
+          python3 Tests/check_release_symbols.py "$APP"
+          python3 Tests/check_release_security.py "$APP"
+          for lang in en id pt vi tr ar hi th km ms; do
+            test -f "$APP/$lang.lproj/Aurora.strings"
+          done
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry "Aurora-${VERSION}-unsigned.ipa" Payload
+          shasum -a 256 "Aurora-${VERSION}-unsigned.ipa"
+          echo "IPA=Aurora-${VERSION}-unsigned.ipa" >> "$GITHUB_ENV"
+          echo "IPA_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "IPA_BUILD=${BUILD}" >> "$GITHUB_ENV"
+
+      - name: Verify artifact identity and source resources
+        run: |
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Aurora.app"
+          REVISION=$(/usr/libexec/PlistBuddy -c "Print :AuroraSourceRevision" "$APP/Info.plist")
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
+          EXECUTABLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
+          test "$REVISION" = "$GITHUB_SHA"
+          test "$BUNDLE_ID" = "com.aurora.ios"
+          test "$EXECUTABLE" = "Aurora"
+          API_SENTINEL=$(python3 -c 'import re,pathlib; s=pathlib.Path("ThreeOneOSSix/helpers/AuroraLicenseClient.swift").read_text(); print(re.search(r"baseURL: URL = URL\(string: \"([^\"]+)\"",s).group(1))')
+          strings "$APP/Aurora" > "$RUNNER_TEMP/Aurora-strings.txt"
+          grep -F -q -- "$API_SENTINEL" "$RUNNER_TEMP/Aurora-strings.txt"
+          python3 Tests/check_vpn_package.py "$APP"
+          python3 Tests/check_release_symbols.py "$APP"
+          python3 Tests/check_release_security.py "$APP"
+          echo "AURORA artifact identity and revision verified"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-unsigned-ipa
+          path: "Aurora-*-unsigned.ipa"

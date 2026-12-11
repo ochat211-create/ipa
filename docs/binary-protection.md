@@ -1,0 +1,203 @@
+# Binary protection map
+
+The 25 items applied to the Mach-O that leaves CI, and where the remaining ones
+have to run. Two paths exist:
+
+- **Live** — compiled into the Release binary and active on every launch.
+- **Toolchain** — needs `scripts/build_obfuscated.sh` with an OLLVM fork; no
+  stock Apple clang.
+- **Packaging** — `scripts/harden_ipa.sh` after the build, before signing.
+
+Nothing here claims a patched binary is impossible. The goal is cost and
+visibility: raising both, and leaving a trace when the binary changes.
+
+| # | Protection | Path | Implementation |
+|---|---|---|---|
+| 1 | Selective code virtualization | Live (Swift) / toolchain (C) | `AuroraVerdictVM` bytecode interpreter for the verdict policy; OLLVM has no true VM, `-fla` gives the dispatch shape for C/ObjC |
+| 2 | Control-flow flattening | Live (Swift) / toolchain (C) | `AuroraPremiumGate.authorize` state machine; `-fla` |
+| 3 | Opaque predicates | Live | `AuroraBuildDiversification.opaqueTrue()` |
+| 4 | Bogus control flow | Toolchain | `-bcf` |
+| 5 | Instruction substitution | Toolchain | `-sub` |
+| 6 | MBA | Live | `mbaAdd` on every VM program-counter step |
+| 7 | Indirect call obfuscation | Live | `AuroraBuildDiversification.indirect` dispatch table |
+| 8 | Function splitting | Toolchain | `-split` |
+| 9 | Function merging | Toolchain | `-merge` |
+| 10 | String literal encryption | Live (sensitive) | `AuroraSealedAsset` for files; `AuroraObfuscatedConstants` for compiled secrets. General literals stay plaintext so Foundation/ObjC can read them |
+| 11 | Numeric constant encoding | Live | MBA and build-seeded constants |
+| 12 | Data layout obfuscation | Toolchain | `scripts/link_order.py` shuffles native symbol order per build |
+| 13 | Per-build code layout randomisation | Toolchain | same order file, fresh random seed each packaging run |
+| 14 | Internal renaming | Toolchain | SwiftShield for Swift; `strip -x` hides local names regardless |
+| 15 | Local symbol stripping | Packaging | `strip -x`, Release `STRIP_STYLE=all` |
+| 16 | Export allowlisting | Packaging | private extern + `strip -x`; dylib export lists when a dylib is added |
+| 17 | Unused ObjC metadata removal | Toolchain | needs `objc_metadata_hider`; not bundled, safe default keeps all |
+| 18 | Swift reflection trimming | Toolchain (opt-in) | `-Xfrontend -disable-reflection-metadata`; test `Mirror` first |
+| 19 | Private dSYM separation | Packaging | `DEBUG_INFORMATION_FORMAT=dwarf-with-dsym`, no dSYM in IPA |
+| 20 | Diagnostic string removal | Packaging | `check_release_security.py` rejects engine diagnostics in Release |
+| 21 | Code signature verification | Live | `aurora_protection_signature_valid` (`SecCodeCheckValidity`) |
+| 22 | Re-sign detection | Live | Team ID and certificate SHA-256 pin |
+| 23 | Code-section integrity | Live | `__TEXT,__text` SHA-256 baseline |
+| 24 | Dylib/framework integrity | Live | `image-manifest.json` vs loaded bundle images |
+| 25 | Per-build watermark | Packaging | `AuroraWatermark` written per copy |
+
+## Frida, proxy, MITM
+
+| Signal | Implementation |
+|---|---|
+| Frida image / gadget | names in the loaded image list |
+| frida-server | loopback connect on 27042 and 27043 |
+| Frida environment | `FRIDA`, `FRIDA_SERVER`, `DYLD_INSERT_LIBRARIES` containing frida |
+| System proxy | `CFNetworkCopySystemProxySettings` plus proxy env vars |
+| MITM | TLS leaf-key pin; TOFU per host in ThisDeviceOnly Keychain |
+
+| Frida thread names | `task_threads` + `THREAD_EXTENDED_INFO`: `gum-js-loop`, `gmain`, `gdbus`, `pool-spawner` |
+| Inline hooks | 16-byte prologue snapshot of every guard function, re-compared on each probe |
+| Frida symbols | `dlsym(RTLD_DEFAULT, "frida_agent_main")` |
+| DYLD injection | `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH` |
+
+### Guard core
+
+Everything above that can be reached from Swift is also implemented in C under
+`ThreeOneOSSix/Protection/Guard/`, because a Swift method can be swizzled and an
+Objective-C class replaced, while a static C function addressed through a
+function pointer cannot be stubbed without patching its code. The Swift layer
+stays as the readable copy and for the evidence report it already produced.
+
+| File | Job |
+|---|---|
+| `ZGGuard.c` | install, probe, prologue snapshot, watchdog thread |
+| `ZGProbe.c` | the probes themselves, one function each |
+| `ZGEvidence.c` | the `.vlizer` writer, four locations, HMAC seal |
+| `ZGUtil.c` | SHA-256, HMAC, the encrypted marker table, time and JSON helpers |
+
+Rules the core follows:
+
+- **No probe exits the process.** Every check returns a bit. A wrong answer costs
+  a score, never a launch.
+- **Two bits to escalate.** One instrumentation bit is a developer's machine;
+  two at once set `AuroraThreatHostile`, which is the only route to
+  `compromised` that does not mean the binary was altered. `compromised` refuses
+  premium work, it does not crash.
+- **The watchdog is a pthread, not a dispatch timer.** A frida script that parks
+  the main run loop must not also stop the probe. Interval is seed-derived, 6–14s.
+- **Release denies attach.** `ptrace(PT_DENY_ATTACH)` in Release only; the Debug
+  configuration defines `ZG_GUARD_ALLOW_DEBUGGER` so Xcode and Instruments keep
+  working.
+- **Never points at a legitimate build.** The guard never touches signature,
+  team ID or certificate pins; a re-signed sideload is expected and stays
+  `clean` unless something is actually instrumenting it.
+
+### Threat bits added by the core
+
+| Bit | Value | Meaning |
+|---|---|---|
+| `AuroraThreatFrida` | `1 << 9` | any Frida signal: image, thread, port, env, symbol |
+| `AuroraThreatHook` | `1 << 10` | a guarded function's prologue no longer matches its snapshot |
+| `AuroraThreatProxy` | `1 << 11` | system proxy configured, scoped or global |
+| `AuroraThreatEnvInjection` | `1 << 12` | a `DYLD_*` injection variable is set |
+| `AuroraThreatHostile` | `1 << 13` | two or more instrumentation bits at once |
+
+Bits 9–13 are above the byte that `AuroraVerdictVM` pushes as its hard mask, so
+the VM program is untouched and the escalation lives in `classify`.
+
+### Evidence file
+
+One probe run that trips anything writes the same document to five container
+locations, so clearing the visible folder in Files.app does not clear the trail:
+
+```
+Documents/                         <- shows up immediately in Files.app
+Documents/VLIZER/                  <- main trail
+Library/Caches/VLIZER/
+Library/Application Support/VLIZER/
+tmp/VLIZER/
+```
+
+Name: `ZG-<UTC>-<watermark>-<sequence>.vlizer`. Forty newest per directory.
+
+Body (counts, not names — the attacker can read this file, and a document that
+names the probe that fired is a map to the patch):
+
+```json
+{"schema":"vlizer/3","at":"2026-12-11T07:12:01Z","reason":"probe",
+ "signals":"0x0000002a","bits":3,"hostile":true,"images":0,"threads":1,
+ "ports":0,"hooked":2,"proxy":true,"debugger":false,"watermark":"...",
+ "seed":"...","app":"...","os":"ios 17.2","model":"iPhone15,2","pid":1234,
+ "seal":"<hmac>"}
+```
+
+`seal` is HMAC-SHA256 over the body with key `<watermark>|<buildSalt>|<seed>`, so
+a hand-edited copy, or two builds mixed together, is detectable. Both values are
+printed by `scripts/harden_ipa.sh` at packaging time — keep that output with the
+release, it is the only way to verify a seal later.
+
+Rate limit: one write per 1.2 s, so a watchdog tick cannot fill the container.
+`zg_guard_note_evidence()` forces a write; call it from a crash handler if one is
+ever added.
+
+Any signal writes `.vlizer` evidence. A detected Frida or proxy moves the verdict
+to `degraded`; the app keeps running. Two independent signals move it to
+`compromised` and premium work is refused.
+
+## Build chain
+
+```bash
+# Native pass (C/ObjC) with layout randomisation and reflection trimming:
+OLLVM_TOOLCHAIN=/path/OLLVM.xctoolchain bash scripts/build_obfuscated.sh -- \
+  -project ThreeOneOSSix.xcodeproj -scheme Aurora -configuration Release \
+  -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+# Packaging pass:
+bash scripts/harden_ipa.sh --app Payload/Aurora.app \
+  --identity "Apple Distribution: ..." --team-id TEAMID
+```
+
+`harden_ipa.sh` strips, writes the watermark and salt, hashes `__TEXT,__text`,
+writes `image-manifest.json`, removes `get-task-allow`, signs nested code first
+and verifies.
+
+### Resealing the marker table
+
+The strings the probes look for are stored XOR-encrypted in `ZGUtil.c` so
+`strings` and a decompiler's literal pane show nothing greppable. To add or
+remove a marker:
+
+```bash
+python3 scripts/seal_markers.py --verify          # decode and list what is there
+python3 scripts/seal_markers.py --set "frida,gadget,my-marker"
+```
+
+`--set` rewrites the byte array in place. The order must match the `ZGStringID`
+enum in `ZGInternal.h`; the script prints the enum lines to paste.
+
+## Honest limits
+
+- Swift never goes through OLLVM. Items 1–9 on Swift are the interpreter,
+  state machine and MBA helpers above — selective, not whole-binary.
+- `-disable-reflection-metadata` is opt-in because `Utils.swift` uses `Mirror`;
+  re-enable it if the device identifier breaks.
+- ObjC metadata removal is not automated here. Removing `__objc_methname` breaks
+  `NSClassFromString` selectors; default keeps it.
+- Order-file randomisation changes layout, not control flow.
+- Signature and image checks are observation-only; a determined patch can also
+  patch the check.
+- The prologue snapshot catches a hook installed **after** install returns. A
+  Frida gate that hooks during `dyld` before `start()` runs is caught by the
+  thread, port and image probes instead, not by the snapshot.
+- Frida can patch the guard's own compare, or hide its threads. Each of those is
+  a patch per release because the offsets and the seed change; it is not
+  impossible, it is work. Nothing client-side is impossible — see
+  `docs/THREAT-MODEL.md`.
+- Thread-name probes are cheap and reliable but not free of false negatives: a
+  Frida script can rename its threads. That is why it is one of seven legs and
+  why escalation needs two.
+- `ptrace(PT_DENY_ATTACH)` is a real defence, not a deterrent: it stops `attach`
+  entirely. Debug builds are exempted via `ZG_GUARD_ALLOW_DEBUGGER` because
+  otherwise the first thing a developer loses is their debugger.
+- `cryptid` is deliberately not checked. Every build from CI is unsigned and
+  unencrypted, so `cryptid == 0` is true of a legitimate sideload build and of a
+  dumped binary alike; a check that cannot tell them apart would flag your own
+  releases. The `__text` hash and the signer pin cover the same ground without
+  that ambiguity.
+- The evidence writer uses `HOME` and `TMPDIR`. Both are set inside an iOS app
+  container; if Apple ever changes that, the writer silently writes nothing and
+  the probes still work.
